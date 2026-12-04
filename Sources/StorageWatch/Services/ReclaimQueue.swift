@@ -176,15 +176,20 @@ final class ReclaimQueue {
     private let stepper: any ReclaimStepper
     private let history: HistoryStore
     private let diskMount: String
+    /// Installed by the GUI so a finished run lands on the trend immediately (trigger 3).
+    /// Weak: the queue is owned by the same model that owns the sampler.
+    private weak var sampler: TrendSampler?
 
     init(
         stepper: any ReclaimStepper = LiveReclaimStepper(),
         history: HistoryStore = HistoryStore(),
-        diskMount: String = DiskMonitor.defaultMount
+        diskMount: String = DiskMonitor.defaultMount,
+        sampler: TrendSampler? = nil
     ) {
         self.stepper = stepper
         self.history = history
         self.diskMount = diskMount
+        self.sampler = sampler
     }
 
     // MARK: - Reading the run
@@ -308,6 +313,12 @@ final class ReclaimQueue {
         finishedAt = Date()
         phase = .finished
         onFinish?(outcome)
+        // Trigger (3): a reclaim is the most interesting point on the trend, so it is
+        // sampled the moment the run closes instead of waiting for the next tick. Forced,
+        // because the drop happened now.
+        if let sampler {
+            await sampler.sample(trigger: .reclaim, force: true)
+        }
     }
 
     /// Runs one step while streaming its output into the live sub-panel.

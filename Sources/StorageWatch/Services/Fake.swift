@@ -172,6 +172,56 @@ enum Fake {
         )
     }
 
+    /// A 60-day free-space trend: 32 samples, one every ~42 hours, ending at the fake
+    /// volume's current 6.1 GB so the chart and the status bar agree.
+    ///
+    /// The line declines in a sawtooth (space fills up, a reclaim takes a bite out of it)
+    /// and the last three samples fall below the 20 GB alert threshold — the single dip the
+    /// trend chart prints in vermilion. Deterministic: no randomness, no clock skew beyond
+    /// the `now` the caller passes.
+    static func samples(now: Date = Date()) -> [SampleRecord] {
+        let points = 32
+        let step = (60.0 * 86_400) / Double(points - 1)
+        let dipStart = points - 3
+        let dipBytes: [Int64] = [18_400 * mb, 11_400 * mb, disk.freeBytes]
+        var out: [SampleRecord] = []
+        out.reserveCapacity(points)
+        for index in 0..<points {
+            let free: Int64
+            if index >= dipStart {
+                free = dipBytes[index - dipStart]
+            } else {
+                let progress = Double(index) / Double(dipStart - 1)
+                let sawtooth = Double(index % 3) * 2.5
+                free = Int64((46.0 - 20.0 * progress - sawtooth) * Double(gb))
+            }
+            out.append(
+                SampleRecord(
+                    t: now.addingTimeInterval(-Double(points - 1 - index) * step),
+                    free: free,
+                    items: sampleItems(index: index, points: points)
+                )
+            )
+        }
+        return out
+    }
+
+    /// Item sizes for one seeded sample. Sizes wobble deterministically, and the uv cache
+    /// collapses over the last three samples — the shape a reclaim leaves behind.
+    private static func sampleItems(index: Int, points: Int) -> [String: Int64] {
+        var items: [String: Int64] = [:]
+        for (slot, id) in ["uv", "homebrew", "npm", "pnpm", "derived-data", "chrome-cache", "huggingface"].enumerated() {
+            guard let full = cacheSizes[id] else { continue }
+            let wobble = Double((index * 7 + slot * 13) % 24) / 24
+            var bytes = Int64(Double(full) * (0.45 + 0.55 * wobble))
+            if id == "uv", index > points - 4 { bytes = 180 * mb }
+            items[id] = bytes
+        }
+        // A linked worktree, keyed by path exactly as the live sampler keys it.
+        items[CacheCatalog.expand("~/projects/acme-monorepo-payments", home: FSPath.home)] = 2_900 * mb
+        return items
+    }
+
     static var localSnapshots: [String] {
         [
             "com.apple.TimeMachine.2026-12-01-091204.local",

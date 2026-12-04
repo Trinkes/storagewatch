@@ -8,6 +8,7 @@ import Observation
 final class AppModel {
     private let store: SettingsStore
     private let historyStore: HistoryStore
+    private let sampleStore: SampleStore
     private var monitorTask: Task<Void, Never>?
 
     // MARK: State
@@ -21,6 +22,8 @@ final class AppModel {
     var historyTotals = HistoryTotals(runs: 0, itemsRemoved: 0, bytesReclaimed: 0)
     /// UI-only: the ids of the History rows expanded in place.
     var historyExpanded: Set<String> = []
+    /// The trend log, oldest first — what the History tab's TREND section plots.
+    var samples: [SampleRecord] = []
     var localSnapshots: [String] = []
 
     var isScanningCaches = false
@@ -38,6 +41,10 @@ final class AppModel {
     /// and cancel. Fake mode drives it with simulated steps that touch nothing.
     let reclaim: ReclaimQueue
 
+    /// The trend sampler: free space plus every tracked item's size, once per interval.
+    /// Its source is the existing size scan, so sampling never walks the disk twice.
+    let sampler: TrendSampler
+
     /// True while a single-item action (a lone cache or worktree) is in flight.
     private var isCleaningItem = false
 
@@ -50,21 +57,35 @@ final class AppModel {
 
     private var previousFreeBytes: Int64?
 
-    init(store: SettingsStore = SettingsStore(), historyStore: HistoryStore = HistoryStore()) {
+    init(
+        store: SettingsStore = SettingsStore(),
+        historyStore: HistoryStore = HistoryStore(),
+        sampleStore: SampleStore = SampleStore()
+    ) {
         self.store = store
         self.historyStore = historyStore
+        self.sampleStore = sampleStore
         self.settings = store.settings
         self.disk = DiskMonitor.stats()
         self.explorerPath = FSPath.home
+        // `store.settings` rather than `settings`: self is not fully initialised yet.
+        self.sampler = TrendSampler(store: sampleStore, interval: store.settings.sampleInterval)
         self.reclaim = ReclaimQueue(
             stepper: AppEnvironment.isFake ? FakeReclaimStepper() : LiveReclaimStepper(),
-            history: historyStore
+            history: historyStore,
+            sampler: sampler
         )
+        // The sampler asks the model for numbers; the model answers from its own scans.
+        sampler.source = { [weak self] trigger in await self?.collectSampleInputs(for: trigger) }
+        sampler.onSample = { [weak self] record in self?.samples.append(record) }
     }
 
     /// The file the History tab lists. Read-only from the UI: nothing in the window ever
     /// writes or clears it — only a reclaim run appends, through `ReclaimEngine`.
     var historyFileURL: URL { historyStore.fileURL }
+
+    /// The file the trend is stored in.
+    var samplesFileURL: URL { sampleStore.fileURL }
 
     // MARK: - Menu title
 
@@ -89,8 +110,14 @@ final class AppModel {
         monitorTask?.cancel()
         monitorTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            await sampler.prime()
             while !Task.isCancelled {
                 await self.tick()
+                // Trigger (2): the repeating timer. The gate is cheap (one cached stamp),
+                // so this costs nothing until a sample is actually due.
+                if self.sampler.isDue() {
+                    await self.sampleTrend(trigger: .timer)
+                }
                 let interval = max(10, self.settings.pollIntervalSeconds)
                 try? await Task.sleep(for: .seconds(interval))
             }
@@ -118,6 +145,7 @@ final class AppModel {
         async let worktrees: () = refreshWorktrees()
         _ = await (caches, worktrees)
         await reloadHistory()
+        await reloadSamples()
         lastScanAt = Date()
     }
 
@@ -132,6 +160,7 @@ final class AppModel {
             )
         )
         caches = entries
+        lastScanAt = Date()
         rebuildQuickClean()
         statusMessage = "Scanned \(entries.count) cache entries."
     }
@@ -163,6 +192,48 @@ final class AppModel {
         historyTotals = await historyStore.totals()
     }
 
+    func reloadSamples() async {
+        samples = await sampleStore.read()
+    }
+
+    // MARK: - Trend sampling
+
+    /// The free-space line for the History tab, in the theme's ink/vermilion decision
+    /// already made per point. Recomputed from the loaded samples, never from the file.
+    var trend: TrendChart {
+        TrendSeries.chart(from: samples, thresholdBytes: settings.alertThresholdBytes)
+    }
+
+    /// Records one sample through the sampler (which owns the interval gate).
+    func sampleTrend(trigger: SampleTrigger, force: Bool = false) async {
+        await sampler.sample(trigger: trigger, force: force)
+    }
+
+    /// A sample taken within this many seconds of a scan rides on that scan instead of
+    /// starting a second one — the trend is a background job and must never double the work
+    /// the tabs are doing.
+    private static let scanRideWindow: TimeInterval = 60
+
+    /// Numbers for one sample, taken from the existing size scan — never an Explorer walk.
+    ///
+    /// A launch sample rides on the scan the app just did. Anything else re-measures, unless
+    /// a scan finished inside the ride window — the trend must never double the work the tabs
+    /// are doing. Returns nil while a scan is in flight, so sampling never stacks on one.
+    func collectSampleInputs(for trigger: SampleTrigger) async -> SampleInputs? {
+        guard !isScanningCaches, !isScanningWorktrees else { return nil }
+        let rides = trigger == .launch || (lastScanAt.map { Date().timeIntervalSince($0) < Self.scanRideWindow } ?? false)
+        if !rides {
+            await tick()
+            await refreshCaches()
+            await refreshWorktrees()
+        }
+        guard !isScanningCaches, !isScanningWorktrees else { return nil }
+        return SampleInputs(
+            freeBytes: disk.freeBytes,
+            items: SamplePolicy.items(caches: caches, worktrees: worktreeScan.worktrees)
+        )
+    }
+
     // MARK: - Reclaiming
 
     var quickCleanSelection: [QuickCleanItem] {
@@ -185,6 +256,9 @@ final class AppModel {
     }
 
     /// Bookkeeping the Clean tab used to do inline, now done by the panel's run.
+    ///
+    /// Trigger (3) is wired inside `ReclaimQueue`, which hands the finished run to the
+    /// sampler so the drop shows up on the trend immediately.
     private func noteReclaimFinished(_ outcome: ReclaimOutcome) {
         statusMessage = "Reclaimed \(ByteFormat.string(outcome.bestEffortBytes)) — \(outcome.succeeded) ok, \(outcome.failed) failed."
         // Same receipt the panel prints, skipped count included.
@@ -222,6 +296,7 @@ final class AppModel {
             : "Could not clean \(entry.name): \(outcome.removals.first?.error ?? "unknown error")"
         await refreshCaches()
         await reloadHistory()
+        await sampleTrend(trigger: .reclaim, force: true)
     }
 
     func removeWorktree(_ worktree: WorktreeInfo) async {
@@ -243,6 +318,7 @@ final class AppModel {
         }
         await refreshWorktrees()
         await reloadHistory()
+        await sampleTrend(trigger: .reclaim, force: true)
     }
 
     // MARK: - Explorer
@@ -280,8 +356,11 @@ final class AppModel {
 
     // MARK: - Settings
 
+    /// Updates settings and keeps the services that read them in step.
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         store.update(mutate)
         settings = store.settings
+        // The sampler gates on the interval, so it has to hear about the change.
+        sampler.update(interval: settings.sampleInterval)
     }
 }

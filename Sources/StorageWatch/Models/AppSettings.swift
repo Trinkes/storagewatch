@@ -17,6 +17,8 @@ struct AppSettings: Codable, Sendable, Equatable {
     var includeGenericCacheBreakdown: Bool
     /// Maximum number of generic per-app cache entries to report.
     var genericCacheLimit: Int
+    /// How often the trend sampler records a storage sample.
+    var sampleInterval: SampleInterval
 
     static let `default` = AppSettings(
         scanRoots: [
@@ -33,11 +35,31 @@ struct AppSettings: Codable, Sendable, Equatable {
         pollIntervalSeconds: 60,
         preferTrashOverCommands: false,
         includeGenericCacheBreakdown: true,
-        genericCacheLimit: 30
+        genericCacheLimit: 30,
+        sampleInterval: .default
     )
 
     /// Expands `~` in every scan root.
     var expandedScanRoots: [String] { scanRoots.map { FSPath.expand($0) } }
+}
+
+extension AppSettings {
+    /// Tolerant decode: a settings blob written by an older build simply lacks the newer
+    /// keys, and each one falls back to its default instead of discarding the whole file.
+    /// (The synthesized decoder would throw, and `SettingsStore.load()` would silently keep
+    /// every default — losing the user's thresholds and scan roots.)
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AppSettings.default
+        scanRoots = c.lenient([String].self, .scanRoots) ?? defaults.scanRoots
+        alertThresholdBytes = c.lenient(Int64.self, .alertThresholdBytes) ?? defaults.alertThresholdBytes
+        staleDays = c.lenient(Double.self, .staleDays) ?? defaults.staleDays
+        pollIntervalSeconds = c.lenient(Int.self, .pollIntervalSeconds) ?? defaults.pollIntervalSeconds
+        preferTrashOverCommands = c.lenient(Bool.self, .preferTrashOverCommands) ?? defaults.preferTrashOverCommands
+        includeGenericCacheBreakdown = c.lenient(Bool.self, .includeGenericCacheBreakdown) ?? defaults.includeGenericCacheBreakdown
+        genericCacheLimit = c.lenient(Int.self, .genericCacheLimit) ?? defaults.genericCacheLimit
+        sampleInterval = c.lenient(SampleInterval.self, .sampleInterval) ?? defaults.sampleInterval
+    }
 }
 
 /// Persistence for `AppSettings`. Backed by UserDefaults for the GUI; tests inject a

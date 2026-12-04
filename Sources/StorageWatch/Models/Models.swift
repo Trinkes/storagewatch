@@ -305,6 +305,137 @@ struct HistoryRun: Codable, Sendable, Equatable {
     }
 }
 
+// MARK: - Trend samples
+
+/// How often the app records a storage sample (Settings → Trend sampling).
+///
+/// `rawValue` is what lands in the persisted settings JSON, so it stays short and stable.
+enum SampleInterval: String, Codable, Sendable, CaseIterable, Comparable {
+    case off
+    case sixHours = "6h"
+    case twelveHours = "12h"
+    case twentyFourHours = "24h"
+
+    /// The default: twice a day.
+    static let `default`: SampleInterval = .twelveHours
+
+    /// Seconds between samples, or nil when sampling is switched off.
+    var seconds: TimeInterval? {
+        switch self {
+        case .off: nil
+        case .sixHours: 6 * 3_600
+        case .twelveHours: 12 * 3_600
+        case .twentyFourHours: 24 * 3_600
+        }
+    }
+
+    /// The label the ledger prints: small, monospaced, no spaces to break the column.
+    var label: String {
+        switch self {
+        case .off: "off"
+        case .sixHours: "6h"
+        case .twelveHours: "12h"
+        case .twentyFourHours: "24h"
+        }
+    }
+
+    /// Ordered shortest-to-longest, so the Settings picker reads 6h / 12h / 24h / off.
+    static let ordered: [SampleInterval] = [.sixHours, .twelveHours, .twentyFourHours, .off]
+
+    /// Ordering follows the interval length, with `off` last ("never" is the longest wait).
+    static func < (lhs: SampleInterval, rhs: SampleInterval) -> Bool {
+        switch (lhs.seconds, rhs.seconds) {
+        case let (a?, b?): a < b
+        case (nil, nil): false
+        case (nil, _): false
+        case (_, nil): true
+        }
+    }
+}
+
+/// Why a sample was taken. Not stored — it only explains a sample to the caller and the CLI.
+enum SampleTrigger: String, Sendable, CaseIterable {
+    case launch
+    case timer
+    case reclaim
+    case cli
+}
+
+/// One row of `samples.jsonl`: free space plus the size of every tracked item.
+///
+/// The on-disk shape is exactly `{"t": epochSeconds, "free": bytes, "items": {...}}` —
+/// `t` is a number, not the ISO-8601 string the history log uses, because a sample is
+/// read as a series and the compact stamp keeps each line short.
+struct SampleRecord: Sendable, Equatable {
+    var t: Date
+    var free: Int64
+    /// Cache entry id or linked worktree path → bytes at `t`.
+    var items: [String: Int64]
+
+    /// Whole seconds only: the JSONL stamp is rounded on write, so the value a caller holds
+    /// and the one read back from the file are always identical.
+    init(t: Date, free: Int64, items: [String: Int64] = [:]) {
+        self.t = Date(timeIntervalSince1970: t.timeIntervalSince1970.rounded())
+        self.free = free
+        self.items = items
+    }
+
+    var epoch: Double { t.timeIntervalSince1970 }
+
+    /// Size recorded for one tracked item, when the sample carries it.
+    func bytes(of key: String) -> Int64? { items[key] }
+}
+
+extension SampleRecord: Codable {
+    enum CodingKeys: String, CodingKey {
+        case t, free, items
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // A sample without a stamp cannot be placed on a time axis, so it is junk:
+        // `t` is required (as epoch seconds, or an ISO-8601 string) and throws otherwise.
+        if let seconds = c.lenient(Double.self, .t) {
+            t = Date(timeIntervalSince1970: seconds)
+        } else if let iso = c.lenient(String.self, .t), let date = Date.iso8601(iso) {
+            t = date
+        } else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "sample carries no usable `t`")
+            )
+        }
+        guard let free = c.lenient(Int64.self, .free) else {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "sample carries no `free` byte count")
+            )
+        }
+        self.free = free
+        // A missing or malformed item map still yields a usable free-space sample.
+        items = c.lenient([String: Int64].self, .items) ?? [:]
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        // Whole seconds: the sampler stamps `Date()`, and a fractional epoch only adds noise.
+        try container.encode(t.timeIntervalSince1970.rounded(), forKey: .t)
+        try container.encode(free, forKey: .free)
+        try container.encode(items, forKey: .items)
+    }
+}
+
+extension Date {
+    /// ISO-8601 with fractional seconds, falling back to the whole-second form.
+    static func iso8601(_ text: String) -> Date? {
+        withFormat([.withInternetDateTime], text) ?? withFormat([.withInternetDateTime, .withFractionalSeconds], text)
+    }
+
+    private static func withFormat(_ format: ISO8601DateFormatter.Options, _ text: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = format
+        return formatter.date(from: text)
+    }
+}
+
 // MARK: - Tolerant history decoding
 //
 // The on-disk format is unchanged — these initializers only relax *reading*, so a log

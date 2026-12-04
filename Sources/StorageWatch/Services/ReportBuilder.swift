@@ -101,6 +101,8 @@ enum CLI {
         case dumpJSON
         case scan(section: String)
         case screenshot(tab: String, path: String)
+        case samples
+        case sampleNow
         case help
         case version
         case unknown(String)
@@ -120,9 +122,14 @@ enum CLI {
                                Tabs: clean | caches | worktrees | explorer | history | settings
                                Screens: reclaim (the live Reclaim Progress panel,
                                frozen mid-run — use with --fake for a deterministic frame)
-                               history in fake mode seeds four sample runs into a scratch
-                               log — the real history.json is never written
+                               history in fake mode seeds four sample runs and a 60-day
+                               trend into scratch files — the real history.json and
+                               samples.jsonl are never written
                                Honours STORAGEWATCH_FAKE=1 for reproducible output.
+      --samples                Print the stored trend samples (newest 20, JSON) and exit 0.
+      --sample-now             Record one trend sample immediately and print it. Bypasses the
+                               interval gate; fake mode writes a scratch file, never the
+                               user's samples.jsonl.
       --fake                   Force fake mode (same as STORAGEWATCH_FAKE=1)
       --compact                Emit single-line JSON instead of pretty-printed
       --limit <n>              Cap the generic ~/Library/Caches breakdown at n entries (0 disables it)
@@ -162,6 +169,10 @@ enum CLI {
                     break
                 }
                 actions.append(.screenshot(tab: tab, path: args[index]))
+            case "--samples":
+                actions.append(.samples)
+            case "--sample-now":
+                actions.append(.sampleNow)
             case "--fake":
                 AppEnvironment.setFake(true)
             case "--compact":
@@ -211,6 +222,10 @@ enum CLI {
                 return await emitSection(section, options: options)
             case .screenshot(let tab, let path):
                 return await captureScreenshot(tab: tab, path: path)
+            case .samples:
+                return await emitSamples()
+            case .sampleNow:
+                return await sampleNow(options: options, settings: settings)
             case .gui:
                 break
             }
@@ -220,6 +235,46 @@ enum CLI {
 
     /// Screens accepted by `--screenshot`: every tab plus the live Reclaim panel.
     static let screenshotScreens = ContentView.Tab.allCases.map { $0.rawValue.lowercased() } + ["reclaim"]
+
+    /// How many samples `--samples` prints.
+    static let samplesLimit = 20
+
+    /// `--samples`: the trend log, newest last. Fake mode prints the seeded 60-day set so
+    /// the shape (including a below-threshold dip) is visible without a real sampler.
+    private static func emitSamples(limit: Int = samplesLimit) async -> Int32 {
+        let records: [SampleRecord]
+        if AppEnvironment.isFake {
+            records = Fake.samples()
+        } else {
+            records = await SampleStore().read()
+        }
+        return JSONOutput.emit(Array(records.suffix(max(0, limit))))
+    }
+
+    /// `--sample-now`: one sample, taken through the same report the GUI and `--dump-json`
+    /// use, so the item sizes are the existing size scan and nothing is walked twice. It
+    /// still goes through `TrendSampler`, so the retention rule and the "an explicit request
+    /// outranks `off`" rule live in exactly one place.
+    @MainActor
+    private static func sampleNow(options: ReportOptions, settings: AppSettings) async -> Int32 {
+        let report = await ReportBuilder.build(options: options)
+        let inputs = SampleInputs(
+            freeBytes: report.disk.freeBytes,
+            items: SamplePolicy.items(caches: report.caches, worktrees: report.worktrees)
+        )
+        // Fake mode never writes the user's real sample log.
+        let store: SampleStore = AppEnvironment.isFake ? SampleStore.temporary() : SampleStore()
+        let sampler = TrendSampler(store: store, interval: settings.sampleInterval)
+        sampler.source = { _ in inputs }
+        guard let record = await sampler.sample(trigger: .cli, force: true) else {
+            FileHandle.standardError.write(Data("StorageWatch: could not write \(store.fileURL.path)\n".utf8))
+            return 1
+        }
+        if AppEnvironment.isFake {
+            FileHandle.standardError.write(Data("StorageWatch: fake mode — sample written to \(store.fileURL.path)\n".utf8))
+        }
+        return JSONOutput.emit(record)
+    }
 
     /// `--screenshot`: visual verification of the Terminal Ledger theme (DESIGN.md).
     private static func captureScreenshot(tab: String, path: String) async -> Int32 {

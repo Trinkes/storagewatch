@@ -36,6 +36,13 @@ struct SettingsTab: View {
         )
     }
 
+    private var sampleInterval: Binding<SampleInterval> {
+        Binding(
+            get: { model.settings.sampleInterval },
+            set: { value in model.updateSettings { settings in settings.sampleInterval = value } }
+        )
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -123,6 +130,22 @@ struct SettingsTab: View {
                 figureRow("Items removed", "\(model.historyTotals.itemsRemoved)")
                 figureRow("Reclaimed", ByteFormat.string(model.historyTotals.bytesReclaimed))
                 noteRow("Stored at ~/Library/Application Support/StorageWatch/history.json")
+
+                SectionRule("Trend sampling")
+
+                fieldRow("Sample every") {
+                    Picker("", selection: sampleInterval) {
+                        ForEach(SampleInterval.ordered, id: \.self) { interval in
+                            Text(interval.label).tag(interval)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                    .accessibilityLabel("Trend sample interval")
+                }
+                figureRow("Samples recorded", "\(model.samples.count)")
+                noteRow("Each sample stores free space and the size of every tracked item, so the History tab can plot how they move. A sample is also taken at launch, right after a reclaim, and by --sample-now. Samples are kept for 730 days.")
+                noteRow("Stored at ~/Library/Application Support/StorageWatch/samples.jsonl")
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)

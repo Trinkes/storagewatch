@@ -49,22 +49,27 @@ enum ScreenshotRenderer {
         }
     }
 
-    /// The `--screenshot history` screen: the History tab with one run expanded.
+    /// The `--screenshot history` screen: the History tab with the seeded trend and one
+    /// run expanded.
     ///
-    /// Fake mode (`STORAGEWATCH_FAKE=1`) seeds four plausible runs — including one with a
-    /// failed entry and one that reclaimed nothing — into a scratch file, so the frame is
-    /// reproducible and the real
-    /// `~/Library/Application Support/StorageWatch/history.json` is never written to.
-    /// In real mode the user's own log is listed; the tab only ever reads it.
+    /// Fake mode (`STORAGEWATCH_FAKE=1`) seeds four plausible runs and a 60-day sample
+    /// series into scratch files, so the frame is reproducible and the real
+    /// `~/Library/Application Support/StorageWatch/history.json` and `samples.jsonl` are
+    /// never written to. In real mode the user's own logs are listed; the tab only ever
+    /// reads them.
     static func captureHistory(to path: String) async -> [String] {
         let store: HistoryStore
+        let sampleStore: SampleStore
         if AppEnvironment.isFake {
             store = HistoryStore.temporary()
             _ = await store.write(Fake.history())
+            sampleStore = SampleStore.temporary()
+            _ = await sampleStore.write(Fake.samples())
         } else {
             store = HistoryStore()
+            sampleStore = SampleStore()
         }
-        let model = AppModel(historyStore: store)
+        let model = AppModel(historyStore: store, sampleStore: sampleStore)
         await model.refreshAll()
         await model.explorerOpen(model.explorerPath)
         // Expand the run that has a failure, so the sub-rows and the vermilion reason are

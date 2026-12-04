@@ -21,6 +21,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem?.button?.title = model.menuBarTitle
         Task { @MainActor in
             await self.model.refreshAll()
+            // Trigger (1): a sample at launch, when the newest one is older than the
+            // configured interval (the sampler owns that gate).
+            await self.model.sampleTrend(trigger: .launch)
         }
     }
 

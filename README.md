@@ -15,7 +15,7 @@ and alignment, never custom-drawn widgets.
 
 ```
 swift build -c release      # build
-swift test                  # 65 tests, all hermetic (temp dirs + fake mode)
+swift test                  # 82 tests, all hermetic (temp dirs + fake mode)
 ./build-app.sh              # -> dist/StorageWatch.app
 ./make-dmg.sh               # -> dist/StorageWatch-<version>.dmg
 ```
@@ -115,10 +115,15 @@ panel is demoable and screenshotable anywhere.
 
 ## History
 
-The **History** tab lists every cleaning run in the log, newest first. It is strictly
+The **History** tab plots the disk's recent past: a free-space trend on top, then every
+cleaning run in the log, newest first. It is strictly
 read-only: the only writer of `history.json` is a reclaim run, and nothing in this tab
 mutates or clears the log.
 
+- **Trend** — a 2px line of free space across the stored samples, with the ledger's own
+  monospace min/max and date stamps around it. Wherever free sat at or below the alert
+  threshold the line turns vermilion — the only colour on the page. Empty state:
+  `no samples yet — first one lands at next launch or reclaim`.
 - **Header** — `HISTORY — 4 RUNS`, the total reclaimed as the page's one big monospaced
   numeral, and `avg 6.7 GB per run · last 2026-12-01`. A run counts as the `df` delta it
   captured (`bytesMeasured`) when there is one, otherwise what its items claimed
@@ -136,6 +141,31 @@ mutates or clears the log.
 Reading is tolerant: an older or partial line still loads (missing keys fall back to neutral
 defaults, epoch stamps are accepted, a record that is not a run at all is skipped instead of
 hiding the rest of the log). The written format is unchanged.
+
+## Trend sampling
+
+The trend is built by a background sampler that appends one line to
+`~/Library/Application Support/StorageWatch/samples.jsonl`:
+
+```json
+{"t":1796390000,"free":21640000000,"items":{"uv":7800000000,"/Users/you/projects/feature":2900000000}}
+```
+
+- **What it stores** — free space plus the size of every tracked item: each `CacheCatalog`
+  entry that exists and is non-empty (keyed by id) and each *linked* worktree (keyed by
+  path). Zero-size, missing and main-checkout entries are skipped. Per-item graphs are a
+  later revamp; the sizes are recorded now so the history exists when they land.
+- **When it samples** — (1) at launch when the newest sample is older than the interval,
+  (2) on a repeating timer while the app runs, (3) immediately after any reclaim finishes,
+  and (4) on demand with `--sample-now`.
+- **How often** — **Settings → Trend sampling → Sample every**: 6h · 12h · 24h · off
+  (default 12h).
+- **How it stays cheap** — a sample reuses the existing size scan (`du` over the cache
+  catalog and the worktrees), never the Explorer walk, and never runs on the main thread.
+  If a scan is already in flight the pass is skipped rather than stacked, so samples never
+  pile up on each other.
+- **Retention** — samples older than 730 days are dropped when a new one is appended.
+  Corrupt lines are skipped on read, exactly like the history log.
 
 ## Safety model
 
@@ -178,6 +208,8 @@ STORAGEWATCH_FAKE=1 StorageWatch --dump-json
 StorageWatch --screenshot clean /tmp/sw_clean.png   # -> sw_clean-light.png + -dark.png
 STORAGEWATCH_FAKE=1 StorageWatch --screenshot reclaim /tmp/sw_reclaim.png
 STORAGEWATCH_FAKE=1 StorageWatch --screenshot history /tmp/sw_history.png
+StorageWatch --samples                   # newest 20 trend samples, exit 0
+StorageWatch --sample-now                # record one trend sample now and print it
 ```
 
 ### Visual verification (`--screenshot`)
@@ -195,8 +227,10 @@ exits `0`. Add `STORAGEWATCH_FAKE=1` for a reproducible dataset with no disk rea
 subprocesses; without it the tabs show a real scan, so it takes as long as
 `--dump-json`. It needs a window-server session (a normal logged-in GUI user) and never
 opens a Dock icon, activates the app or touches the filesystem beyond writing the two
-images. Bad tab or missing argument → exit `64` with the usage text; a render that
-produces nothing → exit `1`.
+images. The `history` screen in fake mode seeds four cleaning runs and a 60-day trend into
+scratch files, so the published screenshots show the trend without touching the real
+`history.json` or `samples.jsonl`. Bad tab or missing argument → exit `64` with the usage
+text; a render that produces nothing → exit `1`.
 
 `reclaim` is not a tab: it renders the Clean page taken over by the live Reclaim Progress
 panel, frozen mid-run — three entries `done`, one `running` with its output already
@@ -236,8 +270,9 @@ lists the user's own log — read-only, it never writes or clears it.
 no subprocesses, no disk reads — so the UI and the JSON contract can be exercised on a
 clean machine or in CI. The fake dataset mirrors the shape of a real developer home
 (uv 7.8 GB, DerivedData 2.2 GB, npm 720 MB, dangling images, and a spread of worktree
-verdicts including SAFE, REVIEW and KEEP), and four cleaning runs for the History tab.
-Fake mode also simulates a reclaim run: each
+verdicts including SAFE, REVIEW and KEEP), four cleaning runs for the History tab, and a
+60-day trend of 32 samples ending below the alert threshold so the trend line has a dip to
+show. Fake mode also simulates a reclaim run: each
 entry takes 0.3–1 s and prints synthetic command output, and nothing is deleted — that is
 what makes the Reclaim Progress panel demoable and screenshotable.
 
@@ -288,8 +323,8 @@ After that first launch the app opens normally.
   `brew cleanup`, …) clean permanently by design. Turn on **Settings → “Always use the
   Trash (skip maintainer commands)”** to route every removal through the Trash.
 - **Where it goes:** all scanning is **local**. The app makes no network requests and
-  uploads nothing; the only files it writes are its own history log, its settings, and
-  whatever you explicitly choose to reclaim.
+  uploads nothing; the only files it writes are its own history log, its trend sample log,
+  its settings, and whatever you explicitly choose to reclaim.
 
 ## Architecture
 
@@ -312,6 +347,8 @@ Sources/StorageWatch/
   Services/ExplorerService.swift  lazy size browser + in-memory cache
   Services/HistoryStore.swift     append-only JSON log
   Services/HistoryLedger.swift    History tab view-model: totals, shares, row mapping
+  Services/SampleStore.swift      append-only JSONL trend log + the sampler and its gates
+  Services/TrendSeries.swift      trend view-model: normalisation, axis labels, threshold colour
   Services/ReportBuilder.swift    the report shared by CLI and GUI
   Services/Fake.swift             fake dataset
   Services/Notifier.swift         UNUserNotification with NSUserNotification fallback
@@ -319,9 +356,10 @@ Sources/StorageWatch/
     Ledger.swift                  Terminal Ledger tokens (paper/ink/vermilion, fonts,
                                   dot leaders, ledger rows, stamps) — see DESIGN.md
     ReclaimPanel.swift            live Reclaim Progress panel (queue, output, cancel)
-    HistoryTab.swift              read-only run log: header, disclosing ledger rows, log footer
+    HistoryTab.swift              read-only run log + the free-space trend line: header, disclosing
+                                  ledger rows, log footer
     Screenshot.swift              offscreen renderer behind --screenshot (both appearances)
-Tests/StorageWatchTests/          65 tests
+Tests/StorageWatchTests/          82 tests
 ```
 
 The GUI and `--dump-json` call the same services, so the headless output is a faithful
@@ -329,7 +367,7 @@ view of what the window shows.
 
 ## Tests
 
-`swift test` — 65 tests, ~3 s, all hermetic:
+`swift test` — 82 tests, ~3 s, all hermetic:
 
 - **WorktreeServiceTests** — real throwaway repositories in `FileManager.temporaryDirectory`
   (with `HOME` sandboxed and `GIT_CONFIG_NOSYSTEM=1`): merged→SAFE, dirty→REVIEW,
@@ -343,6 +381,16 @@ view of what the window shows.
   tiering, command-vs-Trash policy, worktree items carrying their repository.
 - **HistoryAndReclaimTests** — history write/read round-trip, append-only growth,
   corrupt-file tolerance, outcome arithmetic.
+- **SampleStoreTests** — the trend log: JSONL round-trip, the exact one-line-per-sample
+  shape with an epoch-seconds stamp, corrupt-line tolerance, the 730-day retention trim, and
+  the fake 60-day seed (30+ samples, one contiguous dip below the alert threshold).
+- **TrendSamplerTests** — the interval gate (fresh → skip, due → write, off → never), the
+  never-stack rule (a pass is not re-entered, a running scan makes the source answer nil),
+  the reclaim trigger wired through `ReclaimQueue` with a fake stepper, which items a sample
+  carries, and settings carrying (and tolerating the absence of) the interval.
+- **TrendSeriesTests** — the trend view-model: unit-space mapping, flat and single-sample
+  series, the below-threshold colour decision, segments joining up, points→path scaling,
+  the threshold rule, axis labels and duplicate-stamp collapsing.
 - **HistoryLedgerTests** — the History tab's view-model: measured-over-claimed totals,
   average per run, newest-first ordering and share-of-largest rules, `+0 B` for a run that
   reclaimed nothing, one-line failure reasons, `cmd`/`trash` method stamps, the tolerant
@@ -365,6 +413,8 @@ No test reads the real `~` caches, deletes real files, touches the real Trash, o
 
 ## Known limitations
 
+- The trend plots free space only. Per-item sizes are recorded in every sample, but the
+  per-item graphs are a later revamp.
 - Main worktree directories are not measured (the spec gathers per-worktree detail for
   linked worktrees only), so `worktrees[].sizeBytes` is 0 for `KEEP` rows and
   `totalBytes` is the linked-worktree total.

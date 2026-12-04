@@ -1,17 +1,19 @@
 import AppKit
 import SwiftUI
 
-/// The History tab: every cleaning run in the log, newest first, expanding in place to
-/// the items each run removed.
+/// The History tab: the free-space trend, then every cleaning run in the log, newest
+/// first, expanding in place to the items each run removed.
 ///
 /// Strictly read-only. Nothing here writes: the log is appended by the reclaim path
 /// (`ReclaimEngine`) and `HistoryStore.clear()` is test-only, so opening this tab can
-/// never mutate or erase a user's history.
+/// never mutate or erase a user's history. The trend above the runs is read from the
+/// sample log the background sampler owns; this page only plots it.
 ///
 /// Header: the run count, the one big numeral (total reclaimed across runs) and the
-/// average-per-run sub-line. Body: one ledger row per run with a 2px ink proportion rule
-/// under the baseline, sized by the run's share of the largest run. Footer: where the log
-/// lives, with a Reveal button.
+/// average-per-run sub-line. TREND: a 2px line of free space over the samples, vermilion
+/// where free sat at or below the alert threshold. Body: one ledger row per run with a 2px
+/// ink proportion rule under the baseline, sized by the run's share of the largest run.
+/// Footer: where the log lives, with a Reveal button.
 struct HistoryTab: View {
     @Environment(AppModel.self) private var model
 
@@ -19,12 +21,19 @@ struct HistoryTab: View {
     /// method columns stay on one grid; a longer reason truncates with a tail.
     private static let failureColumn: CGFloat = 400
 
+    /// Height of the trend plot, in points. Enough to read a shape, small enough that the
+    /// run list keeps the rest of the page.
+    private static let plotHeight: CGFloat = 84
+
     private var rows: [HistoryRunRow] { HistoryLedger.rows(of: model.history) }
     private var summary: HistorySummary { HistoryLedger.summary(of: model.history) }
+    private var chart: TrendChart { model.trend }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            Hairline()
+            trendSection
             Hairline()
             if rows.isEmpty {
                 emptyState
@@ -34,7 +43,10 @@ struct HistoryTab: View {
             footer
         }
         .ledgerPage()
-        .task { await model.reloadHistory() }
+        .task {
+            await model.reloadHistory()
+            await model.reloadSamples()
+        }
     }
 
     // MARK: - Page top
@@ -79,6 +91,64 @@ struct HistoryTab: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(ByteFormat.string(summary.totalBytes)) reclaimed across \(summary.runCount) runs")
+    }
+
+    // MARK: - Trend
+
+    /// The TREND block above the run list: a section rule, the free-space line with its
+    /// min/max and date stamps, or the empty state when nothing has been sampled yet.
+    private var trendSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionRule("Trend", trailing: trendTrailing)
+            if chart.hasLine {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .trailing, spacing: 0) {
+                        Text(chart.maxLabel)
+                        Spacer(minLength: 0)
+                        Text(chart.minLabel)
+                    }
+                    .font(Ledger.mono(10))
+                    .foregroundStyle(Ledger.inkSecondary)
+                    .frame(height: Self.plotHeight)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        TrendPlot(chart: chart)
+                            .frame(height: Self.plotHeight)
+                        HStack(spacing: 0) {
+                            Text(chart.startStamp ?? "")
+                            Spacer(minLength: 8)
+                            Text(chart.endStamp ?? "")
+                        }
+                        .font(Ledger.mono(10))
+                        .foregroundStyle(Ledger.inkTertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(trendSpoken)
+            } else {
+                LedgerEmpty(text: "no samples yet — first one lands at next launch or reclaim")
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
+    }
+
+    /// `32 SAMPLES · EVERY 12H`, or the same with sampling switched off.
+    private var trendTrailing: String? {
+        let interval = model.settings.sampleInterval
+        if chart.isEmpty {
+            return interval == .off ? "sampling off" : "every \(interval.label)"
+        }
+        let count = "\(chart.count) sample\(chart.count == 1 ? "" : "s")"
+        return interval == .off ? "\(count) · sampling off" : "\(count) · every \(interval.label)"
+    }
+
+    /// The same figures the plot prints, spoken.
+    private var trendSpoken: String {
+        "Free space trend, \(chart.count) samples, low \(ByteFormat.string(chart.minBytes)), high \(ByteFormat.string(chart.maxBytes))"
+            + (chart.dipsBelowThreshold ? ", below the alert threshold at its lowest" : "")
     }
 
     // MARK: - Runs
@@ -275,5 +345,60 @@ struct HistoryTab: View {
         } else {
             NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()])
         }
+    }
+}
+
+/// The free-space line itself: 2px strokes in ink, vermilion wherever free sat at or below
+/// the alert threshold, a hairline floor and a dashed hairline at the threshold. No fill, no
+/// gradient, no animation — the geometry comes from `TrendChart`, this only scales and strokes.
+struct TrendPlot: View {
+    let chart: TrendChart
+
+    /// Breathing room so a 2px stroke on the top or bottom sample is not clipped.
+    private static let inset: CGFloat = 2
+
+    var body: some View {
+        GeometryReader { proxy in
+            let box = CGSize(
+                width: max(1, proxy.size.width),
+                height: max(1, proxy.size.height - Self.inset * 2)
+            )
+            ZStack(alignment: .topLeading) {
+                floor(in: box)
+                if let y = chart.thresholdY(in: box) {
+                    rule(at: y, in: box, dash: [2, 3])
+                }
+                ForEach(Array(chart.segments(in: box).enumerated()), id: \.offset) { _, segment in
+                    stroke(from: segment.from, to: segment.to, alert: segment.alert)
+                }
+            }
+            .offset(y: Self.inset)
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// The baseline the line hangs above.
+    private func floor(in size: CGSize) -> some View {
+        rule(at: size.height, in: size, dash: [])
+    }
+
+    private func rule(at y: CGFloat, in size: CGSize, dash: [CGFloat]) -> some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: y))
+            path.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        .stroke(Ledger.rule, style: StrokeStyle(lineWidth: 1, dash: dash))
+    }
+
+    /// One segment. The accent is reserved for the below-threshold case (DESIGN.md).
+    private func stroke(from: CGPoint, to: CGPoint, alert: Bool) -> some View {
+        Path { path in
+            path.move(to: from)
+            path.addLine(to: to)
+        }
+        .stroke(
+            alert ? Ledger.accent : Ledger.ink,
+            style: StrokeStyle(lineWidth: 2, lineCap: .round)
+        )
     }
 }
