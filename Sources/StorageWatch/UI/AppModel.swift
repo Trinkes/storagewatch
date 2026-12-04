@@ -124,7 +124,7 @@ final class AppModel {
     // MARK: - Menu bar
 
     /// The wide free-space title — what the `Text` style shows, unchanged from before the
-    /// ring existed.
+    /// gauge existed.
     var menuBarTitle: String {
         ByteFormat.string(disk.freeBytes) + " free"
     }

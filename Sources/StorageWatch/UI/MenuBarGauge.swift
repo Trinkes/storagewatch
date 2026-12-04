@@ -1,15 +1,17 @@
 import AppKit
 import Foundation
 
-// MARK: - Menu-bar ring gauge
+// MARK: - Menu-bar disk gauge
 //
-// The menu-bar item is one 16 pt glyph carrying two channels: the arc is used capacity,
-// the colour is pressure. Every decision behind those channels is a pure function here —
-// the tier, the angle mapping and the strings — so they are unit-testable without a status
-// item, and `AppDelegate` only pushes values at the button.
+// The menu-bar item is one 16 pt glyph carrying two channels: how full the volume is, and
+// how much pressure that means. Every decision behind those channels is a pure function
+// here — the tier, the fill mapping and the strings — so they are unit-testable without a
+// status item, and `AppDelegate` only pushes values at the button.
 //
-// The wide text title ("39.5 GB free") is gone, so the exact figures move to the two
-// places a glyph cannot reach: the tooltip and the first line of the dropdown.
+// The glyph is a hard-drive silhouette that fills from the bottom like a fuel tank: the
+// outline is the whole capacity, the fill is the used share of it. The wide text title
+// ("39.5 GB free") is gone, so the exact figures live in the two places a glyph cannot
+// reach: the tooltip and the first line of the dropdown.
 
 /// Pressure tier of the gauge — a pure function of free bytes, total bytes and the alert
 /// threshold (see `MenuBarGauge.tier`).
@@ -21,10 +23,10 @@ enum GaugeTier: Sendable, Equatable {
     /// Running out.
     case alert
 
-    /// The arc colour.
+    /// The fill colour — and the outline colour at the two pressure tiers.
     ///
     /// Amber is a deliberate menu-bar-only exception to the theme's one-accent rule
-    /// (DESIGN.md): the ring has no weight or opacity to fall back on at 16 pt, so the
+    /// (DESIGN.md): the glyph has no weight or opacity to fall back on at 16 pt, so the
     /// middle tier needs a second hue to be readable at a glance. Inside the window the
     /// rule still holds — vermilion is the only colour the ledger uses.
     var arcColor: NSColor {
@@ -49,19 +51,85 @@ enum MenuBarGauge {
     // MARK: Geometry
     //
     // The status bar is ~22 pt tall, so the glyph is 16 pt square and the system draws it
-    // at the backing scale (2x on Retina). Both ring and arc sit on the same radius:
-    // 6.5 pt + half the 2 pt stroke = 7.5 pt, leaving half a point of air inside the box.
+    // at the backing scale (2x on Retina). Inside that box sits the drive: wider than
+    // tall, like the front bezel of a 3.5" disk. `driveRect` is the *external* silhouette —
+    // 15 × 11 pt with half a point of air on every side — and the stroke is laid on a
+    // centreline inset from it, so the hairline can never bleed past the box. That
+    // centreline (`pathRect`) is the tank: the same path is stroked as the outline and used
+    // as the clip for the fill, so the two share one corner radius and meet without a seam.
 
     /// Side of the glyph, in points.
     static let side: CGFloat = 16
-    /// Radius shared by the track and the arc, in points.
-    static let radius: CGFloat = 6.5
-    /// Hairline weight of the background ring.
-    static let trackWidth: CGFloat = 1.5
-    /// Stroke weight of the used-capacity arc.
-    static let arcWidth: CGFloat = 2
-    /// A full ring, in degrees.
+    /// Width of the drive silhouette, in points (outline included).
+    static let driveWidth: CGFloat = 15
+    /// Height of the drive silhouette, in points (outline included).
+    static let driveHeight: CGFloat = 11
+    /// Corner radius of the silhouette, measured on its outer edge.
+    static let corner: CGFloat = 2.5
+    /// Hairline weight of the silhouette.
+    static let outlineWidth: CGFloat = 1.2
+    /// Stroke weight of the platter slot.
+    static let slotWidth: CGFloat = 1
+    /// Where the platter slot sits, measured up from the floor of the tank — the line
+    /// between the top third of the drive and the rest of it.
+    static let slotHeight: CGFloat = 2.0 / 3.0
+    /// How far the slot is pulled in from each side, so it never reaches the rounded corners.
+    static let slotInset: CGFloat = 1.5
+    /// How far the fill is held back from the slot line, on both sides. The gap is what
+    /// keeps the slot readable when the tank is full: the ink stops short of it instead of
+    /// drowning it.
+    static let slotClearance: CGFloat = 0.5
+    /// The shortest fill that gets drawn at all. A disk that is not empty must not read as
+    /// empty, so any non-zero share renders at least this tall; zero stays exactly empty.
+    static let minFillHeight: CGFloat = 2
+    /// A full circle, in degrees — the unit the ring gauge used, kept as the canonical
+    /// share→angle mapping (see `arcDegrees`).
     static let fullSweep: Double = 360
+
+    /// The external silhouette — the whole volume — centred in the glyph box.
+    static func driveRect(in bounds: NSRect) -> NSRect {
+        NSRect(
+            x: bounds.midX - driveWidth / 2,
+            y: bounds.midY - driveHeight / 2,
+            width: driveWidth,
+            height: driveHeight
+        )
+    }
+
+    /// The centreline the outline is stroked on: the silhouette inset by half the hairline,
+    /// so the stroke lands inside the silhouette instead of hanging over the box. It is
+    /// also the tank the fill is clipped to.
+    static func pathRect(in bounds: NSRect) -> NSRect {
+        driveRect(in: bounds).insetBy(dx: outlineWidth / 2, dy: outlineWidth / 2)
+    }
+
+    /// The silhouette, as the one path that is both stroked and used as the fill's clip.
+    static func silhouette(in bounds: NSRect) -> NSBezierPath {
+        NSBezierPath(roundedRect: pathRect(in: bounds), xRadius: pathCorner, yRadius: pathCorner)
+    }
+
+    /// Corner radius of the stroked centreline — the radius the fill is clipped to as well.
+    static var pathCorner: CGFloat { corner - outlineWidth / 2 }
+
+    /// The height of the platter slot's clearance band: the line plus the gap on each side,
+    /// which is the strip the fill is not allowed to cover.
+    static var slotBand: CGFloat { slotWidth + slotClearance * 2 }
+
+    /// The slot's height above the floor of the glyph box.
+    static func slotY(in bounds: NSRect) -> CGFloat {
+        let tank = pathRect(in: bounds)
+        return tank.minY + tank.height * slotHeight
+    }
+
+    /// How tall the fill is, in points: the used share of the tank, floored at
+    /// `minFillHeight` so a barely-used disk still shows ink, and capped at the tank.
+    /// A zero (or unrepresentable) share draws nothing at all.
+    static func fillHeight(in bounds: NSRect, fraction: Double) -> CGFloat {
+        let share = fillFraction(usedFraction: fraction)
+        guard share > 0 else { return 0 }
+        let tank = pathRect(in: bounds)
+        return min(max(tank.height * CGFloat(share), minFillHeight), tank.height)
+    }
 
     // MARK: Colours
 
@@ -69,9 +137,19 @@ enum MenuBarGauge {
     /// one step for a dark one — the same treatment vermilion gets in `Ledger.accentNS`.
     static let amberNS = NSColor.ledgerDynamic(light: 0x996000, dark: 0xE0A24A)
 
-    /// The unfilled part of the ring: ink at 35 %, which reads as menu-bar gray on either
-    /// appearance without pretending the bar is warm paper.
-    static let trackNS = NSColor.ledgerDynamic(light: 0x201A14, dark: 0xEDE6D8, alpha: 0.35)
+    /// The unfilled gauge: ink at 55 %, which reads as menu-bar gray on either appearance
+    /// without pretending the bar is warm paper. The silhouette and the platter slot use it
+    /// while there is room on the disk; under pressure they take the tier's own hue.
+    static let trackNS = NSColor.ledgerDynamic(light: 0x201A14, dark: 0xEDE6D8, alpha: 0.55)
+
+    /// The outline colour for a tier: secondary ink when there is room, the tier's own
+    /// colour once it does not — so the whole glyph shifts hue, not just the fill.
+    static func outlineColor(for tier: GaugeTier) -> NSColor {
+        switch tier {
+        case .calm: trackNS
+        case .busy, .alert: tier.arcColor
+        }
+    }
 
     // MARK: Thresholds
 
@@ -96,7 +174,7 @@ enum MenuBarGauge {
 
     /// True when free space has fallen under the alert threshold. Strict, so the boundary
     /// is one byte wide: sitting exactly on the threshold does not fire *this* condition
-    /// (the 90 % rule may still put the ring in alert), one byte less does.
+    /// (the 90 % rule may still put the glyph in alert), one byte less does.
     static func belowThreshold(free: Int64, thresholdBytes: Int64) -> Bool {
         thresholdBytes > 0 && free < thresholdBytes
     }
@@ -120,11 +198,19 @@ enum MenuBarGauge {
         return .calm
     }
 
-    /// Arc sweep for a used fraction: 0 % → 0°, 100 % → a full ring, monotonic between,
-    /// anything unrepresentable clamped to the ends.
-    static func arcDegrees(usedFraction: Double) -> Double {
+    /// The height of the fill as a share of the interior: 0 → an empty outline, 1 → a full
+    /// tank, monotonic between, anything unrepresentable clamped to the ends.
+    static func fillFraction(usedFraction: Double) -> Double {
         guard usedFraction.isFinite else { return 0 }
-        return min(max(usedFraction, 0), 1) * fullSweep
+        return min(max(usedFraction, 0), 1)
+    }
+
+    /// The fill as an angle: 0 % → 0°, 100 % → a full circle. The cylinder fills by height,
+    /// but this stays the canonical fraction→share mapping — the ring's unit — and it is
+    /// what the accessibility description quotes, so the glyph can never announce a
+    /// percentage it does not draw.
+    static func arcDegrees(usedFraction: Double) -> Double {
+        fillFraction(usedFraction: usedFraction) * fullSweep
     }
 
     // MARK: - Strings
@@ -159,8 +245,8 @@ enum MenuBarGauge {
 
     // MARK: - Drawing
 
-    /// The glyph: a hairline ring plus the used arc, clockwise from 12 o'clock, stroked in
-    /// the tier's colour. Not a template image — the colour is half the message.
+    /// The glyph: a hairline drive silhouette with the used capacity filled from the
+    /// bottom, in the tier's colour. Not a template image — the colour is half the message.
     ///
     /// The handler runs each time the item draws, inside the button's appearance, which is
     /// what lets the dynamic inks follow a light or dark menu bar.
@@ -170,7 +256,7 @@ enum MenuBarGauge {
             return true
         }
         image.isTemplate = false
-        image.accessibilityDescription = "Disk usage ring, \(Int((arcDegrees(usedFraction: fraction) / fullSweep * 100).rounded()))% used (\(tier.label))"
+        image.accessibilityDescription = "Disk usage cylinder, \(Int((arcDegrees(usedFraction: fraction) / fullSweep * 100).rounded()))% used (\(tier.label))"
         return image
     }
 
@@ -188,35 +274,49 @@ enum MenuBarGauge {
     }
 
     private static func draw(in bounds: NSRect, fraction: Double, tier: GaugeTier) {
-        let center = NSPoint(x: bounds.midX, y: bounds.midY)
-        let circle = NSRect(
-            x: center.x - radius,
-            y: center.y - radius,
-            width: radius * 2,
-            height: radius * 2
-        )
+        let tank = pathRect(in: bounds)
+        let silhouette = self.silhouette(in: bounds)
+        silhouette.lineWidth = outlineWidth
+        let stroke = outlineColor(for: tier)
+        let slot = slotY(in: bounds)
 
-        // Background ring: the whole capacity, so the arc reads as a share of it.
-        let track = NSBezierPath(ovalIn: circle)
-        track.lineWidth = trackWidth
-        trackNS.setStroke()
-        track.stroke()
+        // The fill goes down first, so the hairline and the slot always read on top of it.
+        // It is a plain rect clipped to the silhouette itself — one shared corner radius,
+        // so the ink meets the outline with no second border and no notched corners. The
+        // slot's clearance band is punched out of that clip (even-odd), which is what lets
+        // the slot survive a full tank: the ink stops short of it instead of drowning it.
+        let fill = fillHeight(in: bounds, fraction: fraction)
+        if fill > 0 {
+            NSGraphicsContext.saveGraphicsState()
+            let clip = self.silhouette(in: bounds)
+            clip.appendRect(NSRect(
+                x: tank.minX - 1,
+                y: slot - slotBand / 2,
+                width: tank.width + 2,
+                height: slotBand
+            ))
+            clip.windingRule = .evenOdd
+            clip.addClip()
+            tier.arcColor.setFill()
+            NSBezierPath(rect: NSRect(
+                x: tank.minX,
+                y: tank.minY,
+                width: tank.width,
+                height: fill
+            )).fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
 
-        let sweep = arcDegrees(usedFraction: fraction)
-        guard sweep > 0 else { return }
-        let arc = NSBezierPath()
-        // AppKit angles run counter-clockwise from 3 o'clock, so 12 o'clock is 90° and
-        // "clockwise from the top" counts down from there.
-        arc.appendArc(
-            withCenter: center,
-            radius: radius,
-            startAngle: 90,
-            endAngle: 90 - sweep,
-            clockwise: true
-        )
-        arc.lineWidth = arcWidth
-        arc.lineCapStyle = .round
-        tier.arcColor.setStroke()
-        arc.stroke()
+        stroke.setStroke()
+        silhouette.stroke()
+
+        // The platter slot: drawn last, on top of the fill, in the outline's own stroke —
+        // the classic drive detail, and the cue that keeps a full tank reading as a disk.
+        let line = NSBezierPath()
+        line.move(to: NSPoint(x: tank.minX + slotInset, y: slot))
+        line.line(to: NSPoint(x: tank.maxX - slotInset, y: slot))
+        line.lineWidth = slotWidth
+        stroke.setStroke()
+        line.stroke()
     }
 }

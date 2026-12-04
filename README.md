@@ -4,8 +4,8 @@ Native macOS menu-bar app that watches free disk space and helps you reclaim it.
 Swift 6.3 / SwiftUI + AppKit, Apple Silicon, macOS 26. **No external dependencies** —
 stdlib and system frameworks only, built with SwiftPM.
 
-The menu-bar item is a compact **ring gauge**: the arc is used capacity, the colour is
-pressure (`39.5 GB free` becomes a 16 pt glyph). Clicking it opens the main window with
+The menu-bar item is a compact **disk gauge**: a 16 pt drive silhouette that fills from
+the bottom as the volume fills up, tinted by pressure (`39.5 GB free` becomes a glyph). Clicking it opens the main window with
 six tabs: **Clean · Caches · Worktrees · Explorer · History · Settings**.
 
 The interface follows the **Terminal Ledger** theme in [`DESIGN.md`](DESIGN.md): warm
@@ -53,7 +53,7 @@ One 16 pt glyph, two channels, no digits:
 
 | Channel | Encoding |
 | --- | --- |
-| **Arc** | used capacity, clockwise from 12 o'clock, over a hairline ring that is the whole volume |
+| **Fill** | used capacity, bottom-up inside a hairline drive silhouette that is the whole volume (0 % is an empty outline, 100 % a full tank, and any non-zero share shows at least 2 pt of ink). A platter slot sits in the top third and the fill stops short of it, so a full drive still reads as a disk |
 | **Colour** | the pressure tier: **ink** under 75 % used · **amber** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse |
 
 Amber is the one deliberate exception to the theme's single-accent rule, and it exists only
@@ -67,7 +67,7 @@ Because the glyph cannot carry digits, the exact numbers live where a glyph can 
 - **First line of the menu** — `39.5 GB free of 460.0 GB · 92% used`, above the purgeable
   and snapshot line.
 
-The arc and the colour are recomputed on every poll (60 s, Settings → Poll interval), but
+The fill and the colour are recomputed on every poll (60 s, Settings → Poll interval), but
 the status item is only touched when the tier or the rounded percentage actually changes —
 a poll that moves the needle by a fifth of a point leaves the glyph alone, so it never
 flickers.
@@ -76,12 +76,13 @@ flickers.
 
 | Style | Shows |
 | --- | --- |
-| **Ring** (default) | the gauge above |
+| **Disk** (default) | the gauge above |
 | **Text** | `39.5 GB free` in monospaced text — what the app shipped with |
 | **Percent** | `92%`, in the same tier colours |
 
 The choice is persisted in the app's settings JSON (`menuBarStyle`); a settings file
-written before the gauge existed simply gets the ring.
+written before the gauge existed simply gets the disk, and one written by the ring-gauge
+builds (`"ring"`) selects the same slot.
 
 ## What it scans
 
@@ -432,7 +433,7 @@ Sources/StorageWatch/
   UI/                             AppModel + six SwiftUI tabs + NSStatusItem/AppDelegate
     Ledger.swift                  Terminal Ledger tokens (paper/ink/vermilion, fonts,
                                   dot leaders, ledger rows, stamps) — see DESIGN.md
-    MenuBarGauge.swift            the ring gauge: tier decision, arc mapping, drawn glyph,
+    MenuBarGauge.swift            the disk gauge: tier decision, fill mapping, drawn glyph,
                                   tooltip and dropdown strings
     AccessControls.swift          `Grant…` and `Enable` row controls
     ReclaimPanel.swift            live Reclaim Progress panel (queue, output, cancel)
@@ -485,14 +486,20 @@ view of what the window shows.
 - **ShellTests** — the timeout guarantee (a 30 s `sleep` is killed at its budget),
   stdout/stderr/exit capture, 20 000-line output without pipe deadlock, missing binaries
   reported as values, and the concurrency cap.
-- **MenuBarGaugeTests** — the ring gauge: the tier boundaries (74.9 %/75 %, 89.9 %/90 %,
+- **MenuBarGaugeTests** — the disk gauge: the tier boundaries (74.9 %/75 %, 89.9 %/90 %,
   the alert threshold one byte either side, and the worse of the two conditions winning),
-  the arc mapping (0 % → nothing, 100 % → a full ring, monotonic, clamped, NaN-proof),
+  the fill mapping (0 % → nothing, 100 % → a full tank, monotonic, clamped, NaN-proof), the
+  minimum band a non-zero share always renders, and the geometry that keeps the outline, the
+  tank and the platter slot inside 16 pt,
   the three tier colours being three hues that each resolve per appearance, the tooltip and
   dropdown strings that keep the exact numbers, the redraw signature that gates the
   no-flicker rule, the glyph painted offscreen in both appearances (16 pt, non-template, and
-  the pixels it lays down really are the tier's colour), and the `menuBarStyle` settings key
-  round-tripping, defaulting to the ring and tolerating a blob written before it existed.
+  the pixels it lays down really are the tier's colour), a contact sheet of 5 fractions ×
+  3 tiers × 2 appearances written to `.build/gauge-check/` and asserted pixel by pixel
+  (every step distinct, 50 % measured as half the tank, the slot still reading at 100 %,
+  nothing clipped at the box edge),
+  and the `menuBarStyle` settings key round-tripping, defaulting to the disk, decoding the
+  ring builds' `"ring"` and tolerating a blob written before it existed.
 - **TrashRowTests** — the Clean header's Trash line: a measured Trash printing its size with
   one `Open` action, a refusal printing `no access` with `Grant…` and the right System
   Settings pane, an empty (or absent) Trash printing `empty` with no action at all, and the

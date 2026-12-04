@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        // Terminal Ledger: the text styles are monospaced; the ring is a drawn image.
+        // Terminal Ledger: the text styles are monospaced; the disk is a drawn image.
         item.button?.font = MenuBarGauge.menuFont
         menu.delegate = self
         menu.autoenablesItems = false
@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Pushes the current disk state and style at the button.
     ///
-    /// The ring is the default: a 16 pt glyph whose arc is used capacity and whose colour is
+    /// The disk is the default: a 16 pt glyph whose fill is used capacity and whose colour is
     /// the pressure tier. Because the glyph carries no digits, the exact figures live in the
     /// tooltip (all three styles) and in the first line of the menu.
     private func applyMenuBar(force: Bool = false) {
@@ -63,12 +63,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         button.toolTip = model.menuBarTooltip
         switch model.settings.menuBarStyle {
-        case .ring:
+        case .disk:
             button.image = MenuBarGauge.image(fraction: model.menuBarFraction, tier: model.menuBarTier)
             button.imagePosition = .imageOnly
             button.title = ""
         case .text:
-            // Exactly the pre-ring behaviour: plain monospaced free-space text.
+            // Exactly the pre-gauge behaviour: plain monospaced free-space text.
             button.image = nil
             button.imagePosition = .noImage
             button.title = model.menuBarTitle
@@ -85,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        // First line: the exact numbers the ring leaves out.
+        // First line: the exact numbers the glyph leaves out.
         let headline = NSMenuItem(
             title: model.menuBarLine,
             action: nil,
