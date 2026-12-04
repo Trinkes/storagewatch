@@ -149,6 +149,10 @@ enum TCCPreferences {
 
     /// Home-relative domains Files and Folders cannot grant.
     static let fullDiskAccessDomains: [String] = [
+        // The Trash is not a Files-and-Folders folder: reading it needs Full Disk Access
+        // (`du -sk ~/.Trash` answers "Operation not permitted" without it), which is what
+        // the Clean header's Trash line and the Trash cache row both have to say.
+        ".Trash",
         "Library/Mail",
         "Library/Messages",
         "Library/Safari",

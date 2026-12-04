@@ -43,6 +43,13 @@ struct SettingsTab: View {
         )
     }
 
+    private var menuBarStyle: Binding<MenuBarStyle> {
+        Binding(
+            get: { model.settings.menuBarStyle },
+            set: { value in model.updateSettings { settings in settings.menuBarStyle = value } }
+        )
+    }
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -66,6 +73,21 @@ struct SettingsTab: View {
                 fieldRow("Top app caches listed") {
                     Stepper("\(model.settings.genericCacheLimit)", value: genericLimit, in: 5...100, step: 5)
                 }
+
+                SectionRule("Menu bar")
+
+                fieldRow("Menu bar item") {
+                    Picker("", selection: menuBarStyle) {
+                        ForEach(MenuBarStyle.ordered, id: \.self) { style in
+                            Text(style.label).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .accessibilityLabel("Menu bar item style")
+                }
+                noteRow("Ring: a 16 pt gauge — the arc is used capacity, the colour is pressure (ink under \(MenuBarGauge.busyPercent)%, amber to \(MenuBarGauge.alertPercent)%, vermilion past that or below the alert threshold). Text: the free-space figure. Percent: used capacity as `91%`. The exact numbers are never more than a hover or a click away: they are the tooltip and the first line of the menu.")
 
                 SectionRule("Worktrees")
 

@@ -73,6 +73,9 @@ typealias TrashOperation = @Sendable (String) throws -> Void
 
 /// Central gateway for every deletion the app performs. Always uses the Trash.
 enum Trash {
+    /// The user's Trash folder. StorageWatch measures it and opens it — it never empties it.
+    static var path: String { FSPath.expand("~/.Trash") }
+
     enum TrashError: LocalizedError {
         case missing(String)
         case failed(String, String)
@@ -112,7 +115,7 @@ enum Trash {
     /// empties it.
     @MainActor
     static func openInFinder() {
-        let trash = URL(fileURLWithPath: FSPath.expand("~/.Trash"), isDirectory: true)
+        let trash = URL(fileURLWithPath: Self.path, isDirectory: true)
         if !NSWorkspace.shared.open(trash) {
             NSWorkspace.shared.activateFileViewerSelecting([trash])
         }

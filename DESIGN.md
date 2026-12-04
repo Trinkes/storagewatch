@@ -21,7 +21,7 @@ Aesthetic: an old accounting ledger printed on warm paper. Information-dense, ze
 - **Worktrees:** rows with repo/branch, size, idle days; verdict as a stamp: SAFE (vermilion outlined stamp, rotated -4°, like a rubber stamp), REVIEW (ink outline), KEEP (plain). Main worktrees indented, no stamp.
 - **Explorer:** breadcrumb path as a single monospace line with " / " separators; rows are ledger rows with proportion bar UNDER the row baseline — a 2px ink rule whose filled fraction = share of parent (no gradients, no animation beyond width).
 - **Settings:** plain native forms on paper; no cards.
-- **Menu bar item:** monospaced "12.4 GB" text, no icon.
+- **Menu bar item:** a 16 pt ring gauge — hairline ring = the whole volume, arc = used capacity clockwise from 12 o'clock, colour = pressure (ink under 75 % used, amber from 75 %, vermilion from 90 % or below the alert threshold). No digits: the exact figures go in the tooltip (`39.5 GB free · 92% used · click for StorageWatch`) and in the first disabled line of the menu (`39.5 GB free of 460.0 GB · 92% used`). Settings → Menu bar switches it back to monospaced text (`39.5 GB free`) or to the used percent (`92%`), both in the same tier colours.
 
 ## Delight (max two moments, no more)
 1. The SAFE stamp rotated like a rubber stamp.
@@ -29,6 +29,9 @@ Aesthetic: an old accounting ledger printed on warm paper. Information-dense, ze
 
 ## Hard rules
 - One accent colour. If something needs a second signal, use weight or opacity, not hue.
+  **One exception, and only in the menu bar:** the ring's middle tier is amber — a 16 pt
+  glyph on a wallpaper has no weight or opacity to spend, so the second hue is the only way
+  to say "filling up" before it is an alarm. Inside the window the rule is absolute.
 - Never hand-roll buttons/checkboxes/menus — native controls, restyled only via tint/font.
 - WCAG AA contrast for ink on paper and vermilion on paper; visible focus rings.
 - Empty states: one centered monospace line "nothing to reclaim — disk healthy" style, not an illustration.

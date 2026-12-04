@@ -23,10 +23,12 @@ extension NSColor {
 
     /// Colour that follows the effective appearance, so the ledger respects
     /// `prefers-color-scheme` without the views having to ask.
-    static func ledgerDynamic(light: UInt32, dark: UInt32) -> NSColor {
+    /// `alpha` is applied inside the resolver, so a translucent token stays dynamic
+    /// (`withAlphaComponent` on a catalog colour does not).
+    static func ledgerDynamic(light: UInt32, dark: UInt32, alpha: CGFloat = 1) -> NSColor {
         NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            return NSColor(ledgerHex: isDark ? dark : light)
+            return NSColor(ledgerHex: isDark ? dark : light).withAlphaComponent(alpha)
         }
     }
 }
@@ -56,7 +58,9 @@ enum Ledger {
     /// Dot leaders: a touch stronger than a hairline, still quiet.
     static let leader = Color(nsColor: inkNS).opacity(0.32)
 
-    static let accent = Color(nsColor: NSColor.ledgerDynamic(light: 0xB3401F, dark: 0xD9663F))
+    /// AppKit half of the accent, for the drawn menu-bar glyph and attributed titles.
+    static let accentNS = NSColor.ledgerDynamic(light: 0xB3401F, dark: 0xD9663F)
+    static let accent = Color(nsColor: accentNS)
     static let accentSolid = Color(nsColor: NSColor(ledgerHex: 0xB3401F))
     static let onAccent = Color.white
 

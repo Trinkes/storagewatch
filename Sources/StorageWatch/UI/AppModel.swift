@@ -53,8 +53,9 @@ final class AppModel {
     var explorerNodes: [ExplorerNode] = []
     var explorerLoading = false
 
-    /// Set by the AppDelegate to keep the menu-bar title in sync.
-    var onStatusTitleChanged: ((String) -> Void)?
+    /// Set by the AppDelegate to keep the menu-bar item in step with the disk, the tier
+    /// and the chosen style. Called on every poll and on every settings change.
+    var onMenuBarChanged: (() -> Void)?
 
     private var previousFreeBytes: Int64?
 
@@ -114,10 +115,54 @@ final class AppModel {
         }
     }
 
-    // MARK: - Menu title
+    /// The Clean header's Trash line, built from the same scan as every other size on the
+    /// tab — so it refreshes with the scan and never measures `~/.Trash` a second time.
+    var trashRow: TrashRow {
+        TrashRow.from(entry: caches.first(where: \.isTrash))
+    }
 
+    // MARK: - Menu bar
+
+    /// The wide free-space title — what the `Text` style shows, unchanged from before the
+    /// ring existed.
     var menuBarTitle: String {
         ByteFormat.string(disk.freeBytes) + " free"
+    }
+
+    /// The gauge's fill: used share of the volume.
+    var menuBarFraction: Double {
+        MenuBarGauge.usedFraction(free: disk.freeBytes, total: disk.totalBytes)
+    }
+
+    /// The gauge's colour: the pressure tier, from free bytes, total and the alert threshold.
+    var menuBarTier: GaugeTier {
+        MenuBarGauge.tier(free: disk.freeBytes, total: disk.totalBytes, thresholdBytes: settings.alertThresholdBytes)
+    }
+
+    /// `91%` — the `Percent` style.
+    var menuBarPercent: String {
+        MenuBarGauge.percentTitle(free: disk.freeBytes, total: disk.totalBytes)
+    }
+
+    /// Hover text with the exact figures, in every style.
+    var menuBarTooltip: String {
+        MenuBarGauge.tooltip(free: disk.freeBytes, total: disk.totalBytes)
+    }
+
+    /// The dropdown's first line: free / total / used %.
+    var menuBarLine: String {
+        MenuBarGauge.menuLine(free: disk.freeBytes, total: disk.totalBytes)
+    }
+
+    /// What the menu-bar redraw is gated on: the style, the tier and the rounded percent.
+    /// A poll that moves the needle by a fifth of a point changes nothing here, so the item
+    /// is never reassigned — and never flickers.
+    var menuBarSignature: String {
+        MenuBarGauge.signature(
+            style: settings.menuBarStyle,
+            tier: menuBarTier,
+            percent: MenuBarGauge.usedPercent(free: disk.freeBytes, total: disk.totalBytes)
+        )
     }
 
     /// True while any scanner or measurement is in flight. Drives the status bar and
@@ -159,7 +204,7 @@ final class AppModel {
     private func tick() async {
         let stats = DiskMonitor.stats()
         disk = stats
-        onStatusTitleChanged?(menuBarTitle)
+        onMenuBarChanged?()
         Notifier.evaluate(disk: stats, thresholdBytes: settings.alertThresholdBytes)
     }
 
@@ -426,5 +471,7 @@ final class AppModel {
         settings = store.settings
         // The sampler gates on the interval, so it has to hear about the change.
         sampler.update(interval: settings.sampleInterval)
+        // A different menu-bar style has to reach the status item immediately.
+        onMenuBarChanged?()
     }
 }

@@ -4,8 +4,9 @@ Native macOS menu-bar app that watches free disk space and helps you reclaim it.
 Swift 6.3 / SwiftUI + AppKit, Apple Silicon, macOS 26. **No external dependencies** —
 stdlib and system frameworks only, built with SwiftPM.
 
-The menu-bar item shows live free space (`12.4 GB free`). Clicking it opens the main
-window with six tabs: **Clean · Caches · Worktrees · Explorer · History · Settings**.
+The menu-bar item is a compact **ring gauge**: the arc is used capacity, the colour is
+pressure (`39.5 GB free` becomes a 16 pt glyph). Clicking it opens the main window with
+six tabs: **Clean · Caches · Worktrees · Explorer · History · Settings**.
 
 The interface follows the **Terminal Ledger** theme in [`DESIGN.md`](DESIGN.md): warm
 paper, ink, monospaced figures, dot-leader rows and exactly one accent colour
@@ -15,7 +16,7 @@ and alignment, never custom-drawn widgets.
 
 ```
 swift build -c release      # build
-swift test                  # 104 tests, all hermetic (temp dirs + fake mode)
+swift test                  # 125 tests, all hermetic (temp dirs + fake mode)
 ./build-app.sh              # -> dist/StorageWatch.app
 ./make-dmg.sh               # -> dist/StorageWatch-<version>.dmg
 ```
@@ -46,6 +47,42 @@ DerivedData, browser caches, Docker images, and a pile of agent-created git work
 that had been merged weeks ago. StorageWatch finds those, sizes them, tells you how
 safe each one is to remove, and reclaims them in one action.
 
+## The menu-bar gauge
+
+One 16 pt glyph, two channels, no digits:
+
+| Channel | Encoding |
+| --- | --- |
+| **Arc** | used capacity, clockwise from 12 o'clock, over a hairline ring that is the whole volume |
+| **Colour** | the pressure tier: **ink** under 75 % used · **amber** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse |
+
+Amber is the one deliberate exception to the theme's single-accent rule, and it exists only
+in the menu bar: at 16 pt there is no weight or opacity to carry a second signal, and the
+bar sits on a wallpaper rather than the ledger's paper. Inside the window the rule is
+unchanged — vermilion is still the only colour.
+
+Because the glyph cannot carry digits, the exact numbers live where a glyph can point:
+
+- **Tooltip** — `39.5 GB free · 92% used · click for StorageWatch`.
+- **First line of the menu** — `39.5 GB free of 460.0 GB · 92% used`, above the purgeable
+  and snapshot line.
+
+The arc and the colour are recomputed on every poll (60 s, Settings → Poll interval), but
+the status item is only touched when the tier or the rounded percentage actually changes —
+a poll that moves the needle by a fifth of a point leaves the glyph alone, so it never
+flickers.
+
+**Settings → Menu bar** switches the item between three styles:
+
+| Style | Shows |
+| --- | --- |
+| **Ring** (default) | the gauge above |
+| **Text** | `39.5 GB free` in monospaced text — what the app shipped with |
+| **Percent** | `92%`, in the same tier colours |
+
+The choice is persisted in the app's settings JSON (`menuBarStyle`); a settings file
+written before the gauge existed simply gets the ring.
+
 ## What it scans
 
 | Source | Examples | Tier |
@@ -61,6 +98,13 @@ safe each one is to remove, and reclaims them in one action.
 
 Every entry carries a measured size (`du -sk`), a last-modified date, and the exact
 command (or Trash operation) that would remove it.
+
+The Clean page header also prints the Trash as its own ledger line —
+`TRASH ······ 1.8 GB · Open` — measured by the same scan, never a second one. Its only
+action is `Open` (Finder); a refusal prints `no access` with `Grant…` instead (reading
+`~/.Trash` needs Full Disk Access, so on a machine without it the line says that rather
+than inventing a size), and an empty Trash prints `empty` with no action at all. Nothing on
+that line deletes anything: StorageWatch never empties the Trash.
 
 ### Personal folders are opt-in
 
@@ -296,7 +340,7 @@ clean machine or in CI. The fake dataset mirrors the shape of a real developer h
 (uv 7.8 GB, DerivedData 2.2 GB, npm 720 MB, dangling images, and a spread of worktree
 verdicts including SAFE, REVIEW and KEEP), four cleaning runs for the History tab, and a
 60-day trend of 32 samples ending below the alert threshold so the trend line has a dip to
-show. Fake mode also simulates a reclaim run: each
+show, and a 1.8 GB Trash for the Clean header line. Fake mode also simulates a reclaim run: each
 entry takes 0.3–1 s and prints synthetic command output, and nothing is deleted — that is
 what makes the Reclaim Progress panel demoable and screenshotable.
 
@@ -381,18 +425,21 @@ Sources/StorageWatch/
   Services/HistoryLedger.swift    History tab view-model: totals, shares, row mapping
   Services/SampleStore.swift      append-only JSONL trend log + the sampler and its gates
   Services/TrendSeries.swift      trend view-model: normalisation, axis labels, threshold colour
+  Services/TrashRow.swift         the Clean header's Trash line: measured / no access / empty
   Services/ReportBuilder.swift    the report shared by CLI and GUI
   Services/Fake.swift             fake dataset
   Services/Notifier.swift         UNUserNotification with NSUserNotification fallback
   UI/                             AppModel + six SwiftUI tabs + NSStatusItem/AppDelegate
     Ledger.swift                  Terminal Ledger tokens (paper/ink/vermilion, fonts,
                                   dot leaders, ledger rows, stamps) — see DESIGN.md
+    MenuBarGauge.swift            the ring gauge: tier decision, arc mapping, drawn glyph,
+                                  tooltip and dropdown strings
     AccessControls.swift          `Grant…` and `Enable` row controls
     ReclaimPanel.swift            live Reclaim Progress panel (queue, output, cancel)
     HistoryTab.swift              read-only run log + the free-space trend line: header, disclosing
                                   ledger rows, log footer
     Screenshot.swift              offscreen renderer behind --screenshot (both appearances)
-Tests/StorageWatchTests/          104 tests
+Tests/StorageWatchTests/          125 tests
 ```
 
 The GUI and `--dump-json` call the same services, so the headless output is a faithful
@@ -400,7 +447,7 @@ view of what the window shows.
 
 ## Tests
 
-`swift test` — 104 tests, ~3 s, all hermetic:
+`swift test` — 125 tests, ~3 s, all hermetic:
 
 - **WorktreeServiceTests** — real throwaway repositories in `FileManager.temporaryDirectory`
   (with `HOME` sandboxed and `GIT_CONFIG_NOSYSTEM=1`): merged→SAFE, dirty→REVIEW,
@@ -438,6 +485,18 @@ view of what the window shows.
 - **ShellTests** — the timeout guarantee (a 30 s `sleep` is killed at its budget),
   stdout/stderr/exit capture, 20 000-line output without pipe deadlock, missing binaries
   reported as values, and the concurrency cap.
+- **MenuBarGaugeTests** — the ring gauge: the tier boundaries (74.9 %/75 %, 89.9 %/90 %,
+  the alert threshold one byte either side, and the worse of the two conditions winning),
+  the arc mapping (0 % → nothing, 100 % → a full ring, monotonic, clamped, NaN-proof),
+  the three tier colours being three hues that each resolve per appearance, the tooltip and
+  dropdown strings that keep the exact numbers, the redraw signature that gates the
+  no-flicker rule, the glyph painted offscreen in both appearances (16 pt, non-template, and
+  the pixels it lays down really are the tier's colour), and the `menuBarStyle` settings key
+  round-tripping, defaulting to the ring and tolerating a blob written before it existed.
+- **TrashRowTests** — the Clean header's Trash line: a measured Trash printing its size with
+  one `Open` action, a refusal printing `no access` with `Grant…` and the right System
+  Settings pane, an empty (or absent) Trash printing `empty` with no action at all, and the
+  fake dataset carrying the 1.8 GB Trash the published screenshot shows.
 - **ReportSchemaTests / CLITests / ExplorerTests** — the published JSON schema, argument
   parsing, settings persistence, Explorer ordering/breadcrumbs/cache invalidation.
 - **SizeDenialTests** — the three-way classification every scan makes: real `du`/`ls`

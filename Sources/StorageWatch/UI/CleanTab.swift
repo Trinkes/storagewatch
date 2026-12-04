@@ -78,6 +78,8 @@ struct CleanTab: View {
                         .padding(.top, 2)
                     diskLine
                         .padding(.top, 6)
+                    trashLine
+                        .padding(.top, 2)
                 }
 
                 Spacer(minLength: 24)
@@ -131,6 +133,38 @@ struct CleanTab: View {
             ProportionRule(fraction: model.disk.usedFraction, color: model.isLowSpace ? Ledger.accent : Ledger.ink)
                 .frame(width: 260)
         }
+    }
+
+    /// The Trash line: `TRASH ······ 4.2 GB · Open`, in secondary ink under the free-space
+    /// line. One action, and it is not a delete — StorageWatch never empties the Trash, it
+    /// only opens it. A refusal says `no access` and offers `Grant…` instead.
+    private var trashLine: some View {
+        let row = model.trashRow
+        return HStack(spacing: 8) {
+            Text(TrashRow.label)
+                .font(Ledger.caption())
+                .tracking(1.4)
+                .foregroundStyle(Ledger.inkSecondary)
+            DotLeader(pointSize: 9)
+            Text(row.sizeText)
+                .font(Ledger.mono(.callout))
+                .foregroundStyle(Ledger.inkSecondary)
+                .fixedSize()
+            if row.action == .open {
+                Button("Open") { Trash.openInFinder() }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .font(Ledger.prose(.caption))
+                    .help("Open the Trash in Finder — StorageWatch never empties it")
+                    .accessibilityLabel("Open the Trash in Finder")
+            } else if row.action == .grant {
+                GrantAccessButton(path: row.path)
+                    .help(row.hint ?? AccessState.grantHint)
+            }
+        }
+        .frame(width: 260, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(row.line)
     }
 
     private func ledgerStat(_ label: String, _ value: String) -> some View {

@@ -364,6 +364,34 @@ enum SampleInterval: String, Codable, Sendable, CaseIterable, Comparable {
     }
 }
 
+// MARK: - Menu bar
+
+/// What the menu-bar item shows (Settings → Menu bar).
+///
+/// `rawValue` is what lands in the persisted settings JSON, so it stays short and stable.
+enum MenuBarStyle: String, Codable, Sendable, CaseIterable {
+    /// The compact ring gauge: arc = used capacity, colour = pressure. The default.
+    case ring
+    /// The free-space figure as monospaced text — what the app shipped with.
+    case text
+    /// Used capacity as `91%`, in the gauge's tier colours.
+    case percent
+
+    static let `default`: MenuBarStyle = .ring
+
+    /// The label the segmented control prints.
+    var label: String {
+        switch self {
+        case .ring: "Ring"
+        case .text: "Text"
+        case .percent: "Percent"
+        }
+    }
+
+    /// Ring first (it is the default), then the two text styles.
+    static let ordered: [MenuBarStyle] = [.ring, .text, .percent]
+}
+
 /// Why a sample was taken. Not stored — it only explains a sample to the caller and the CLI.
 enum SampleTrigger: String, Sendable, CaseIterable {
     case launch

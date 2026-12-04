@@ -30,7 +30,7 @@ enum Fake {
         "huggingface": 4_200 * mb,
         "vscode-vsix": 180 * mb,
         "docker-dangling": 3_400 * mb,
-        "trash": 1_700 * mb,
+        "trash": 1_800 * mb,
     ]
 
     static let genericNames: [(String, Int64)] = [

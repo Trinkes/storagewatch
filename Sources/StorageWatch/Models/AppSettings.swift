@@ -19,6 +19,8 @@ struct AppSettings: Codable, Sendable, Equatable {
     var genericCacheLimit: Int
     /// How often the trend sampler records a storage sample.
     var sampleInterval: SampleInterval
+    /// What the menu-bar item shows: the ring gauge, the free-space text or the used percent.
+    var menuBarStyle: MenuBarStyle
     /// Personal folders the user opted in to scanning (Settings → Protected folders).
     /// Empty by default: Desktop, Documents, Downloads and Music stay untouched until the
     /// user says otherwise, so the app never raises an access prompt on its own.
@@ -41,6 +43,7 @@ struct AppSettings: Codable, Sendable, Equatable {
         includeGenericCacheBreakdown: true,
         genericCacheLimit: 30,
         sampleInterval: .default,
+        menuBarStyle: .default,
         protectedFolders: []
     )
 
@@ -78,6 +81,8 @@ extension AppSettings {
         includeGenericCacheBreakdown = c.lenient(Bool.self, .includeGenericCacheBreakdown) ?? defaults.includeGenericCacheBreakdown
         genericCacheLimit = c.lenient(Int.self, .genericCacheLimit) ?? defaults.genericCacheLimit
         sampleInterval = c.lenient(SampleInterval.self, .sampleInterval) ?? defaults.sampleInterval
+        // A blob written before the gauge existed has no style: the ring is the default.
+        menuBarStyle = c.lenient(MenuBarStyle.self, .menuBarStyle) ?? defaults.menuBarStyle
         // Settings written before the opt-ins existed simply have none: everything personal
         // stays off, which is the safe reading.
         let stored = c.lenient([ProtectedFolder].self, .protectedFolders) ?? []

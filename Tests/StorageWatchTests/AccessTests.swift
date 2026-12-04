@@ -435,6 +435,8 @@ struct AccessStateTests {
         #expect(TCCPreferences.pane(for: home + "/Library/Mail", home: home) == TCCPreferences.fullDiskAccessPane)
         #expect(TCCPreferences.pane(for: home + "/Library/Caches/com.apple.Safari", home: home) == TCCPreferences.fullDiskAccessPane)
         #expect(TCCPreferences.pane(for: home + "/Library/Containers/com.docker.docker", home: home) == TCCPreferences.fullDiskAccessPane)
+        // The Trash sits in the home and is still not a Files-and-Folders folder.
+        #expect(TCCPreferences.pane(for: home + "/.Trash", home: home) == TCCPreferences.fullDiskAccessPane)
         // Anything outside the user's own home is not a Files-and-Folders folder.
         #expect(TCCPreferences.pane(for: "/Library/Caches", home: home) == TCCPreferences.fullDiskAccessPane)
         #expect(TCCPreferences.pane(for: "", home: home) == TCCPreferences.filesFoldersPane)

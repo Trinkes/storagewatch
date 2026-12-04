@@ -9,16 +9,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
     private var menu = NSMenu()
+    /// The last presentation pushed at the button, so a poll that changed nothing leaves the
+    /// item alone. Reassigning `image`/`title` is what makes a status item flicker.
+    private var appliedSignature: String?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         Notifier.requestAuthorization()
         buildStatusItem()
-        model.onStatusTitleChanged = { [weak self] title in
-            self?.statusItem?.button?.title = title
+        model.onMenuBarChanged = { [weak self] in
+            self?.applyMenuBar()
         }
         model.startMonitoring()
-        statusItem?.button?.title = model.menuBarTitle
+        applyMenuBar(force: true)
         Task { @MainActor in
             await self.model.refreshAll()
             // Trigger (1): a sample at launch, when the newest one is older than the
@@ -39,24 +42,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = model.menuBarTitle
-        // Terminal Ledger: the menu-bar item is monospaced text, no icon.
-        item.button?.font = NSFont.monospacedSystemFont(
-            ofSize: NSFont.menuBarFont(ofSize: 0).pointSize,
-            weight: .regular
-        )
-        item.button?.toolTip = "StorageWatch — disk usage and space recovery"
+        // Terminal Ledger: the text styles are monospaced; the ring is a drawn image.
+        item.button?.font = MenuBarGauge.menuFont
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
     }
 
+    /// Pushes the current disk state and style at the button.
+    ///
+    /// The ring is the default: a 16 pt glyph whose arc is used capacity and whose colour is
+    /// the pressure tier. Because the glyph carries no digits, the exact figures live in the
+    /// tooltip (all three styles) and in the first line of the menu.
+    private func applyMenuBar(force: Bool = false) {
+        guard let button = statusItem?.button else { return }
+        let signature = model.menuBarSignature
+        if !force, signature == appliedSignature { return }
+        appliedSignature = signature
+
+        button.toolTip = model.menuBarTooltip
+        switch model.settings.menuBarStyle {
+        case .ring:
+            button.image = MenuBarGauge.image(fraction: model.menuBarFraction, tier: model.menuBarTier)
+            button.imagePosition = .imageOnly
+            button.title = ""
+        case .text:
+            // Exactly the pre-ring behaviour: plain monospaced free-space text.
+            button.image = nil
+            button.imagePosition = .noImage
+            button.title = model.menuBarTitle
+        case .percent:
+            button.image = nil
+            button.imagePosition = .noImage
+            button.attributedTitle = MenuBarGauge.attributedTitle(
+                model.menuBarPercent,
+                color: model.menuBarTier.arcColor
+            )
+        }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
+        // First line: the exact numbers the ring leaves out.
         let headline = NSMenuItem(
-            title: "\(ByteFormat.string(model.disk.freeBytes)) free of \(ByteFormat.string(model.disk.totalBytes))",
+            title: model.menuBarLine,
             action: nil,
             keyEquivalent: ""
         )
