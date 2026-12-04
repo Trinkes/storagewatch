@@ -141,10 +141,14 @@ SWIFT
 }
 build_icon || true
 
-# --- Ad-hoc signature: keeps UNUserNotificationCenter happy for an unsigned local build.
+# --- Code signature: a stable identity keeps TCC folder grants across rebuilds.
+# Uses the first valid "Apple Development" identity if present, else ad-hoc.
 if command -v codesign >/dev/null 2>&1; then
-  if codesign --force --deep --sign - "${APP}" >/dev/null 2>&1; then
-    echo "==> ad-hoc signed"
+  SIGN_ID="$(security find-identity -p codesigning -v 2>/dev/null | awk -F'"' '/Apple Development/{print $2; exit}')"
+  if [ -n "${SIGN_ID}" ] && codesign --force --deep --sign "${SIGN_ID}" "${APP}" >/dev/null 2>&1; then
+    echo "==> signed with: ${SIGN_ID}"
+  elif codesign --force --deep --sign - "${APP}" >/dev/null 2>&1; then
+    echo "==> ad-hoc signed (no stable identity found — TCC will re-prompt after rebuilds)"
   else
     echo "warning: codesign failed (app still runs; notifications fall back to NSUserNotification)"
   fi
