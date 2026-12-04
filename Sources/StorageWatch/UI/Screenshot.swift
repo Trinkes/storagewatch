@@ -27,7 +27,8 @@ enum ScreenshotRenderer {
     /// Renders `tab` to `<path stem>-light.png` and `<path stem>-dark.png`.
     /// Returns the files written; empty means nothing could be rendered.
     static func capture(tab: ContentView.Tab, to path: String) async -> [String] {
-        let model = AppModel()
+        let (history, samples) = await captureStores()
+        let model = AppModel(historyStore: history, sampleStore: samples, onboarding: captureOnboarding)
         await model.refreshAll()
         await model.explorerOpen(model.explorerPath)
         return await render(model: model, screen: tab.rawValue, to: path) { variant in
@@ -40,7 +41,8 @@ enum ScreenshotRenderer {
     /// Fake mode (`STORAGEWATCH_FAKE=1`) makes the dataset and the streamed output
     /// deterministic; nothing is deleted either way, because no run is started.
     static func captureReclaim(to path: String) async -> [String] {
-        let model = AppModel()
+        let (history, samples) = await captureStores()
+        let model = AppModel(historyStore: history, sampleStore: samples, onboarding: captureOnboarding)
         await model.refreshAll()
         await model.explorerOpen(model.explorerPath)
         model.reclaim.seedDemoRun(items: model.quickClean.items)
@@ -52,24 +54,14 @@ enum ScreenshotRenderer {
     /// The `--screenshot history` screen: the History tab with the seeded trend and one
     /// run expanded.
     ///
-    /// Fake mode (`STORAGEWATCH_FAKE=1`) seeds four plausible runs and a 60-day sample
-    /// series into scratch files, so the frame is reproducible and the real
+    /// Fake mode seeds four plausible runs and a 60-day sample series into scratch files
+    /// (see `captureStores`), so the frame is reproducible and the real
     /// `~/Library/Application Support/StorageWatch/history.json` and `samples.jsonl` are
     /// never written to. In real mode the user's own logs are listed; the tab only ever
     /// reads them.
     static func captureHistory(to path: String) async -> [String] {
-        let store: HistoryStore
-        let sampleStore: SampleStore
-        if AppEnvironment.isFake {
-            store = HistoryStore.temporary()
-            _ = await store.write(Fake.history())
-            sampleStore = SampleStore.temporary()
-            _ = await sampleStore.write(Fake.samples())
-        } else {
-            store = HistoryStore()
-            sampleStore = SampleStore()
-        }
-        let model = AppModel(historyStore: store, sampleStore: sampleStore)
+        let (store, sampleStore) = await captureStores()
+        let model = AppModel(historyStore: store, sampleStore: sampleStore, onboarding: captureOnboarding)
         await model.refreshAll()
         await model.explorerOpen(model.explorerPath)
         // Expand the run that has a failure, so the sub-rows and the vermilion reason are
@@ -81,6 +73,24 @@ enum ScreenshotRenderer {
         return await render(model: model, screen: "History", to: path) { variant in
             host(ContentView(initialTab: .history), in: model, variant: variant)
         }
+    }
+
+    /// Fake mode always shows the first-launch line, so the published Clean frame carries
+    /// it; the real app shows it once ever.
+    private static var captureOnboarding: OnboardingStore {
+        AppEnvironment.isFake ? OnboardingStore.temporary() : OnboardingStore()
+    }
+
+    /// The logs a capture reads. In fake mode they are scratch files seeded with the
+    /// published dataset, so a frame is reproducible and none of the user's own history,
+    /// totals or trend ever ends up in a screenshot.
+    private static func captureStores() async -> (HistoryStore, SampleStore) {
+        guard AppEnvironment.isFake else { return (HistoryStore(), SampleStore()) }
+        let history = HistoryStore.temporary()
+        _ = await history.write(Fake.history())
+        let samples = SampleStore.temporary()
+        _ = await samples.write(Fake.samples())
+        return (history, samples)
     }
 
     /// Shared offscreen window machinery: one window per appearance, laid out and cached

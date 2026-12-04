@@ -277,6 +277,9 @@ enum CacheScanner {
         /// `docker image ls`). Tests point `home` at a scratch directory and turn this off
         /// so the real home is never read.
         var allowDynamicProbes: Bool = true
+        /// Personal folders the user opted in to. Anything outside them is skipped before
+        /// a single `du` runs, so the app never raises an access prompt on its own.
+        var folders: ProtectedFolderPolicy = ProtectedFolderPolicy()
     }
 
     static func scan(options: Options = Options()) async -> [CacheEntry] {
@@ -331,16 +334,25 @@ enum CacheScanner {
         }
 
         let paths = CacheCatalog.expandedPaths(definition, home: options.home)
-        let present = paths.filter { FSPath.exists($0) }
+        // A personal folder the user has not opted in to is skipped entirely: no `stat`
+        // walk, no `du`, no prompt. The row still appears, as `off — enable`.
+        let blocked = paths.filter { !options.folders.allows($0) }
+        let present = paths.filter { options.folders.allows($0) && FSPath.exists($0) }
         let displayPath = present.first ?? paths.first ?? ""
 
         var bytes: Int64 = 0
+        var refused = false
         if !present.isEmpty {
-            let sizes = await Parallel.map(present, limit: 4) { path in
-                await Blocking.value { SizeMeasurer.bytes(of: path) }
+            let outcomes = await Parallel.map(present, limit: 4) { path in
+                await Blocking.value { ScanGate.measure(path, folders: options.folders) }
             }
-            bytes = sizes.reduce(0, +)
+            for outcome in outcomes {
+                if outcome.isDenied { refused = true }
+                bytes += outcome.bytes
+            }
         }
+        // A refusal outranks the opt-in state: `no access` is the more urgent thing to say.
+        let access: AccessState = refused ? .denied : (blocked.isEmpty ? .ok : .off)
 
         let lastModified = present.first.flatMap { FSPath.modificationDate($0) }
         let usesCommand = definition.kind == .command && definition.tool != nil && !options.preferTrashOverCommands
@@ -363,7 +375,8 @@ enum CacheScanner {
             cleanCommand: command,
             requiresDaemon: false,
             exists: !present.isEmpty,
-            note: definition.note
+            note: definition.note,
+            access: access
         )
     }
 
@@ -435,39 +448,56 @@ enum CacheScanner {
     }
 
     /// Per-app breakdown of `~/Library/Caches`, top N by size, marked `review`.
-    /// Uses one `du -k -d 1` pass instead of one subprocess per child.
+    /// Uses one `du -k -d 1` pass instead of one subprocess per child. Children macOS
+    /// refused to read are listed in `no access` state rather than dropped.
     private static func genericBreakdown(options: Options, existing: [CacheEntry]) async -> [CacheEntry] {
         let root = (options.home as NSString).appendingPathComponent(CacheCatalog.genericRootRelative)
         guard FSPath.isDirectory(root) else { return [] }
 
         let covered = CacheCatalog.coveredChildNames(home: options.home)
-        let sizes: [String: Int64] = await Blocking.value { SizeMeasurer.childBytes(of: root) }
+        let outcomes: [String: SizeOutcome] = await Blocking.value {
+            ScanGate.childOutcomes(of: root, folders: options.folders)
+        }
 
-        let ranked = sizes
-            .filter { path, bytes in
-                bytes > 0
-                && !covered.contains((path as NSString).lastPathComponent)
+        // Only the immediate children of the generic root, and never a path a named
+        // entry already accounts for.
+        func isListed(_ path: String) -> Bool {
+            guard path != root, (path as NSString).deletingLastPathComponent == root else { return false }
+            return !covered.contains((path as NSString).lastPathComponent)
                 && !existing.contains(where: { $0.paths.contains(path) })
-            }
-            .sorted { $0.value > $1.value }
+        }
+
+        let ranked = outcomes
+            .filter { path, outcome in isListed(path) && outcome.isMeasured && outcome.bytes > 0 }
+            .sorted { $0.value.bytes > $1.value.bytes }
             .prefix(max(0, options.genericLimit))
 
-        return ranked.map { path, bytes in
-            let name = (path as NSString).lastPathComponent
-            return CacheEntry(
-                id: "generic:\(name)",
-                name: "\(name) (app cache)",
-                path: path,
-                paths: [path],
-                bytes: bytes,
-                safety: .review,
-                lastModified: FSPath.modificationDate(path),
-                cleanerKind: .trashPaths,
-                cleanCommand: nil,
-                requiresDaemon: false,
-                exists: true,
-                note: "Per-app cache discovered under ~/Library/Caches. Review before removing."
-            )
+        var entries = ranked.map { path, outcome in
+            genericEntry(path: path, bytes: outcome.bytes, access: .ok)
         }
+        entries += outcomes
+            .filter { path, outcome in isListed(path) && outcome.isDenied }
+            .map { path, _ in genericEntry(path: path, bytes: 0, access: .denied) }
+            .sorted { $0.name < $1.name }
+        return entries
+    }
+
+    private static func genericEntry(path: String, bytes: Int64, access: AccessState) -> CacheEntry {
+        let name = (path as NSString).lastPathComponent
+        return CacheEntry(
+            id: "generic:\(name)",
+            name: "\(name) (app cache)",
+            path: path,
+            paths: [path],
+            bytes: bytes,
+            safety: .review,
+            lastModified: FSPath.modificationDate(path),
+            cleanerKind: .trashPaths,
+            cleanCommand: nil,
+            requiresDaemon: false,
+            exists: true,
+            note: "Per-app cache discovered under ~/Library/Caches. Review before removing.",
+            access: access
+        )
     }
 }

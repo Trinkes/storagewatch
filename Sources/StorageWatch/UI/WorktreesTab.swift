@@ -69,9 +69,10 @@ struct WorktreesTab: View {
                 .foregroundStyle(model.worktreeScan.reclaimableBytes > 0 ? Ledger.accent : Ledger.inkTertiary)
             Spacer()
             Button(model.isScanningWorktrees ? "···" : "Rescan") {
-                Task { await model.refreshWorktrees() }
+                Task { await model.rescanWorktrees() }
             }
             .disabled(model.isScanningWorktrees)
+            .help("Discover repositories again. Clears this session's refusals.")
         }
         .padding(16)
     }
@@ -89,9 +90,10 @@ struct WorktreesTab: View {
         LedgerRow(secondary: worktree.path, note: note(for: worktree), indent: worktree.verdict == .keep ? 16 : 0) {
             LedgerLine(
                 name: (worktree.path as NSString).lastPathComponent,
-                badge: worktree.verdict == .keep ? nil : worktree.branch,
-                badgeColor: Ledger.inkTertiary,
-                size: Ledger.size(worktree.sizeBytes),
+                badge: worktree.access.label ?? (worktree.verdict == .keep ? nil : worktree.branch),
+                badgeColor: worktree.access == .ok ? Ledger.inkTertiary : Ledger.inkSecondary,
+                size: worktree.access == .ok ? Ledger.size(worktree.sizeBytes) : Ledger.blank,
+                sizeColor: worktree.access == .ok ? Ledger.ink : Ledger.inkSecondary,
                 age: Ledger.age(days: worktree.idleDays)
             ) {
                 actions(for: worktree)
@@ -99,9 +101,12 @@ struct WorktreesTab: View {
         }
     }
 
-    /// Flags and the verdict reason, kept monochrome except warnings.
+    /// Flags and the verdict reason, kept monochrome except warnings. A row that could not
+    /// be measured leads with why.
     private func note(for worktree: WorktreeInfo) -> String {
-        var parts: [String] = [worktree.merged.label]
+        var parts: [String] = []
+        if let hint = worktree.access.hint(for: worktree.path) { parts.append(hint) }
+        parts.append(worktree.merged.label)
         if worktree.dirty { parts.append("dirty") }
         if worktree.locked { parts.append("locked") }
         if worktree.prunable { parts.append("prunable") }
@@ -112,21 +117,31 @@ struct WorktreesTab: View {
     @ViewBuilder
     private func actions(for worktree: WorktreeInfo) -> some View {
         HStack(spacing: 8) {
-            if worktree.verdict != .keep {
-                VerdictBadge(verdict: worktree.verdict)
-                    .padding(.trailing, 2)
-            }
-            Button("Reveal") {
-                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
-            }
-            .controlSize(.small)
-            if worktree.verdict != .keep {
-                Button(worktree.verdict == .safe ? "Remove…" : "Force remove…") {
-                    confirmationText = ""
-                    confirmTarget = worktree
+            // An unmeasured worktree is never offered for removal — only for granting.
+            switch worktree.access {
+            case .denied:
+                GrantAccessButton(path: worktree.path)
+            case .off:
+                if let folder = ProtectedFolder.containing(worktree.path) {
+                    EnableFolderButton(folder: folder)
+                }
+            case .ok:
+                if worktree.verdict != .keep {
+                    VerdictBadge(verdict: worktree.verdict)
+                        .padding(.trailing, 2)
+                }
+                Button("Reveal") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree.path)])
                 }
                 .controlSize(.small)
-                .ledgerAccent()
+                if worktree.verdict != .keep {
+                    Button(worktree.verdict == .safe ? "Remove…" : "Force remove…") {
+                        confirmationText = ""
+                        confirmTarget = worktree
+                    }
+                    .controlSize(.small)
+                    .ledgerAccent()
+                }
             }
         }
         .padding(.leading, 6)

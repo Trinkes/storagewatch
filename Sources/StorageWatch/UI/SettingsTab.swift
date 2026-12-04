@@ -86,6 +86,21 @@ struct SettingsTab: View {
                 }
                 noteRow("Off: package managers clean themselves (`uv cache clean`, `brew cleanup -s`) which deletes permanently. On: cache directories are moved to the Trash instead. The Trash itself is never emptied by StorageWatch.")
 
+                SectionRule("Protected folders", trailing: "\(model.settings.protectedFolders.count) of \(ProtectedFolder.allCases.count) on")
+
+                ForEach(ProtectedFolder.allCases, id: \.self) { folder in
+                    fieldRow(folder.title) {
+                        Toggle("", isOn: Binding(
+                            get: { model.settings.isAllowed(folder) },
+                            set: { value in model.setProtectedFolder(folder, enabled: value) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                noteRow("macOS asks you once per folder before any app may read these. Off: StorageWatch never reads the folder at all — no scan, no size, no prompt — and rows for it print `off — enable`. On: it is scanned like anywhere else.")
+                noteRow("If you deny the prompt, the row prints `no access` with a Grant… button, and the app leaves that folder alone until you press Rescan. Everything under ~/Library is always scanned — those caches are what the app is for.")
+
                 SectionRule("Scan roots", trailing: "\(model.settings.scanRoots.count)")
 
                 ForEach(model.settings.scanRoots, id: \.self) { root in

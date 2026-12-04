@@ -26,8 +26,9 @@ struct ExplorerTab: View {
 
             if model.explorerNodes.isEmpty && !model.explorerLoading {
                 LedgerEmpty(
-                    text: "nothing here",
-                    detail: "\(model.explorerPath) has no readable children."
+                    text: listingState.label ?? "nothing here",
+                    detail: listingState.hint(for: model.explorerPath)
+                        ?? "\(model.explorerPath) has no readable children."
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -72,6 +73,12 @@ struct ExplorerTab: View {
         )
     }
 
+    /// Why the listing is empty: the folder is switched off, or macOS refused it. Reading
+    /// the session's denial memory is cheap — one dictionary lookup, no disk access.
+    private var listingState: AccessState {
+        ScanGate.preflight(model.explorerPath, folders: model.folderPolicy)
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Button {
@@ -95,9 +102,10 @@ struct ExplorerTab: View {
             .fixedSize()
 
             Button(model.explorerLoading ? "···" : "Refresh") {
-                Task { await model.explorerRefresh() }
+                Task { await model.rescanExplorer() }
             }
             .disabled(model.explorerLoading)
+            .help("Measure this folder again. Clears this session's refusals.")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -135,14 +143,18 @@ struct ExplorerTab: View {
         LedgerRow(
             secondary: nil,
             note: note(for: node),
-            proportion: Double(node.bytes) / Double(parentTotal),
+            proportion: node.access == .ok ? Double(node.bytes) / Double(parentTotal) : nil,
             proportionColor: node.isDirectory ? Ledger.ink : Ledger.inkSecondary
         ) {
             LedgerLine(
                 name: displayName(for: node),
-                nameColor: node.isDirectory ? Ledger.ink : Ledger.inkSecondary,
-                size: model.explorerLoading ? Ledger.measuring : Ledger.size(node.bytes),
-                sizeColor: model.explorerLoading ? Ledger.inkTertiary : Ledger.ink,
+                nameColor: node.access == .ok && node.isDirectory ? Ledger.ink : Ledger.inkSecondary,
+                badge: node.access.label,
+                badgeColor: Ledger.inkSecondary,
+                size: node.access == .ok
+                    ? (model.explorerLoading ? Ledger.measuring : Ledger.size(node.bytes))
+                    : Ledger.blank,
+                sizeColor: node.access == .ok && !model.explorerLoading ? Ledger.ink : Ledger.inkTertiary,
                 age: Ledger.age(node.modified)
             ) {
                 actions(for: node)
@@ -150,7 +162,9 @@ struct ExplorerTab: View {
         }
         .contextMenu {
             Button("Reveal in Finder") { reveal(node) }
-            Button("Move to Trash…") { pendingTrash = node }
+            if node.access == .ok {
+                Button("Move to Trash…") { pendingTrash = node }
+            }
         }
     }
 
@@ -162,6 +176,9 @@ struct ExplorerTab: View {
 
     private func note(for node: ExplorerNode) -> String? {
         var parts: [String] = []
+        // The state comes first: a row that was never measured should say why before
+        // anything else about it.
+        if let hint = node.access.hint(for: node.path) { parts.append(hint) }
         if let count = node.childCount, node.isDirectory { parts.append("\(count) items") }
         if node.isSymbolicLink { parts.append("symbolic link") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -170,16 +187,25 @@ struct ExplorerTab: View {
     @ViewBuilder
     private func actions(for node: ExplorerNode) -> some View {
         HStack(spacing: 6) {
-            if node.isDirectory {
-                Button("Open") { Task { await model.explorerOpen(node.path) } }
+            switch node.access {
+            case .denied:
+                GrantAccessButton(path: node.path)
+            case .off:
+                if let folder = ProtectedFolder.containing(node.path) {
+                    EnableFolderButton(folder: folder)
+                }
+            case .ok:
+                if node.isDirectory {
+                    Button("Open") { Task { await model.explorerOpen(node.path) } }
+                        .controlSize(.small)
+                } else {
+                    Button("Reveal") { reveal(node) }
+                        .controlSize(.small)
+                }
+                Button("Trash") { pendingTrash = node }
                     .controlSize(.small)
-            } else {
-                Button("Reveal") { reveal(node) }
-                    .controlSize(.small)
+                    .ledgerAccent()
             }
-            Button("Trash") { pendingTrash = node }
-                .controlSize(.small)
-                .ledgerAccent()
         }
         .padding(.leading, 6)
     }

@@ -68,8 +68,12 @@ struct CacheEntry: Codable, Sendable, Identifiable, Equatable {
     var requiresDaemon: Bool
     var exists: Bool
     var note: String?
+    /// Why the entry has no size when it should: refused by macOS, or not opted in.
+    var access: AccessState = .ok
 
-    var reclaimableBytes: Int64 { exists ? bytes : 0 }
+    /// Nothing may be reclaimed that was never measured: a `no access` or `off` row
+    /// carries no trustworthy size, so it is never reclaimable.
+    var reclaimableBytes: Int64 { exists && access == .ok ? bytes : 0 }
     var isDocker: Bool { cleanerKind == .dockerPrune }
     var isTrash: Bool { cleanerKind == .trashFolder }
 
@@ -77,7 +81,7 @@ struct CacheEntry: Codable, Sendable, Identifiable, Equatable {
     /// (as `null` for absent paths) — synthesized Codable drops nil optionals.
     enum CodingKeys: String, CodingKey {
         case id, name, path, paths, bytes, safety, lastModified, cleanerKind
-        case cleanCommand, requiresDaemon, exists, note
+        case cleanCommand, requiresDaemon, exists, note, access
     }
 
     func encode(to encoder: Encoder) throws {
@@ -94,6 +98,7 @@ struct CacheEntry: Codable, Sendable, Identifiable, Equatable {
         try container.encode(requiresDaemon, forKey: .requiresDaemon)
         try container.encode(exists, forKey: .exists)
         try container.encode(note, forKey: .note)
+        try container.encode(access, forKey: .access)
     }
 }
 
@@ -143,13 +148,16 @@ struct WorktreeInfo: Codable, Sendable, Identifiable, Equatable {
     var prunable: Bool
     var isMain: Bool
     var headCommitDate: Date?
+    /// `no access` when macOS refused to measure the worktree, `off — enable` when it
+    /// lives in a personal folder the user has not opted in to.
+    var access: AccessState = .ok
 
     var id: String { path }
 
     /// Always emit every documented key, including `headCommitDate` as null.
     enum CodingKeys: String, CodingKey {
         case path, repo, branch, sizeBytes, dirty, merged, verdict, reason
-        case idleDays, locked, prunable, isMain, headCommitDate
+        case idleDays, locked, prunable, isMain, headCommitDate, access
     }
 
     func encode(to encoder: Encoder) throws {
@@ -167,6 +175,7 @@ struct WorktreeInfo: Codable, Sendable, Identifiable, Equatable {
         try container.encode(prunable, forKey: .prunable)
         try container.encode(isMain, forKey: .isMain)
         try container.encode(headCommitDate, forKey: .headCommitDate)
+        try container.encode(access, forKey: .access)
     }
 }
 
@@ -265,6 +274,8 @@ struct ExplorerNode: Codable, Sendable, Identifiable, Equatable {
     var isSymbolicLink: Bool
     var childCount: Int?
     var modified: Date?
+    /// Why the row has no size: `no access` (refused) or `off — enable` (not opted in).
+    var access: AccessState = .ok
 
     var id: String { path }
 }
@@ -490,5 +501,49 @@ extension KeyedDecodingContainer {
     /// Value for `key`, or nil when it is absent, null or of an unexpected type.
     func lenient<T: Decodable>(_ type: T.Type, _ key: Key) -> T? {
         try? decodeIfPresent(type, forKey: key)
+    }
+}
+
+// MARK: - Access state decoding
+//
+// `access` is newer than the report format, so a dump written by an older build simply
+// lacks the key. Its absence means the row was measured normally.
+
+extension CacheEntry {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        path = try c.decode(String.self, forKey: .path)
+        paths = try c.decode([String].self, forKey: .paths)
+        bytes = try c.decode(Int64.self, forKey: .bytes)
+        safety = try c.decode(Safety.self, forKey: .safety)
+        lastModified = try c.decodeIfPresent(Date.self, forKey: .lastModified)
+        cleanerKind = try c.decode(CleanerKind.self, forKey: .cleanerKind)
+        cleanCommand = try c.decodeIfPresent([String].self, forKey: .cleanCommand)
+        requiresDaemon = try c.decode(Bool.self, forKey: .requiresDaemon)
+        exists = try c.decode(Bool.self, forKey: .exists)
+        note = try c.decodeIfPresent(String.self, forKey: .note)
+        access = c.lenient(AccessState.self, .access) ?? .ok
+    }
+}
+
+extension WorktreeInfo {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        repo = try c.decode(String.self, forKey: .repo)
+        branch = try c.decode(String.self, forKey: .branch)
+        sizeBytes = try c.decode(Int64.self, forKey: .sizeBytes)
+        dirty = try c.decode(Bool.self, forKey: .dirty)
+        merged = try c.decode(MergedState.self, forKey: .merged)
+        verdict = try c.decode(WorktreeVerdict.self, forKey: .verdict)
+        reason = try c.decode(String.self, forKey: .reason)
+        idleDays = try c.decode(Double.self, forKey: .idleDays)
+        locked = try c.decode(Bool.self, forKey: .locked)
+        prunable = try c.decode(Bool.self, forKey: .prunable)
+        isMain = try c.decode(Bool.self, forKey: .isMain)
+        headCommitDate = try c.decodeIfPresent(Date.self, forKey: .headCommitDate)
+        access = c.lenient(AccessState.self, .access) ?? .ok
     }
 }

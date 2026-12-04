@@ -25,6 +25,9 @@ enum WorktreeService {
         /// measured (the spec says to gather per-worktree detail for linked worktrees only),
         /// which keeps a real scan of ~100 repositories inside a few seconds.
         var sizeBudget: TimeInterval = 120
+        /// Personal folders the user opted in to. A scan root inside one that is switched
+        /// off is skipped without being walked, so no access prompt is raised.
+        var folders: ProtectedFolderPolicy = ProtectedFolderPolicy()
 
         static let `default` = Options(roots: ["~/projects"].map { FSPath.expand($0) })
     }
@@ -61,15 +64,20 @@ enum WorktreeService {
     // MARK: - Discovery
 
     /// Repositories (any directory containing `.git`, dir or file) under `roots`.
-    static func discoverRepositories(roots: [String], maxDepth: Int = 4) async -> [String] {
+    static func discoverRepositories(
+        roots: [String],
+        maxDepth: Int = 4,
+        folders: ProtectedFolderPolicy = ProtectedFolderPolicy()
+    ) async -> [String] {
         await Blocking.value {
             var found: [String] = []
             var seen: Set<String> = []
             for rawRoot in roots {
                 let root = FSPath.expand(rawRoot)
-                guard FSPath.isDirectory(root) else { continue }
+                // A root inside a switched-off personal folder is skipped whole.
+                guard folders.allows(root), FSPath.isDirectory(root) else { continue }
                 let canonicalRoot = FSPath.canonical(root)
-                walk(from: canonicalRoot, depth: 0, maxDepth: maxDepth) { candidate in
+                walk(from: canonicalRoot, depth: 0, maxDepth: maxDepth, folders: folders) { candidate in
                     if seen.insert(candidate).inserted { found.append(candidate) }
                 }
             }
@@ -77,7 +85,13 @@ enum WorktreeService {
         }
     }
 
-    private static func walk(from directory: String, depth: Int, maxDepth: Int, visit: (String) -> Void) {
+    private static func walk(
+        from directory: String,
+        depth: Int,
+        maxDepth: Int,
+        folders: ProtectedFolderPolicy,
+        visit: (String) -> Void
+    ) {
         if depth > maxDepth { return }
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(atPath: directory) else { return }
@@ -95,12 +109,14 @@ enum WorktreeService {
         guard depth < maxDepth else { return }
         for entry in sorted where !skippedDirectories.contains(entry) {
             let path = directory + "/" + entry
+            // Never descend into a personal folder the user has not opted in to.
+            guard folders.allows(path) else { continue }
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
             // Do not follow symlinks.
             let attrs = try? fm.attributesOfItem(atPath: path)
             if (attrs?[.type] as? FileAttributeType) == .typeSymbolicLink { continue }
-            walk(from: path, depth: depth + 1, maxDepth: maxDepth, visit: visit)
+            walk(from: path, depth: depth + 1, maxDepth: maxDepth, folders: folders, visit: visit)
         }
     }
 
@@ -161,7 +177,7 @@ enum WorktreeService {
             return summarize(worktrees)
         }
 
-        let repos = await discoverRepositories(roots: options.roots, maxDepth: options.maxDepth)
+        let repos = await discoverRepositories(roots: options.roots, maxDepth: options.maxDepth, folders: options.folders)
         let budget = SizeBudget(total: options.sizeBudget)
 
         let perRepository = await Parallel.map(repos, limit: max(1, options.repoConcurrency)) { repo in
@@ -274,12 +290,18 @@ enum WorktreeService {
         let path = block.path
         let exists = FSPath.exists(path)
 
-        let size: Int64
-        if !exists || !measureSize {
-            size = 0
+        // Measured through the gate: a refusal is remembered for the session instead of
+        // prompting again on the next scan, and a switched-off personal folder is never
+        // read at all.
+        let blocked = !options.folders.allows(path)
+        let outcome: SizeOutcome
+        if !exists || !measureSize || blocked {
+            outcome = .missing
         } else {
-            size = await Blocking.value { SizeMeasurer.bytes(of: path) }
+            outcome = await Blocking.value { ScanGate.measure(path, folders: options.folders) }
         }
+        let size = outcome.bytes
+        let access: AccessState = outcome.isDenied ? .denied : (blocked ? .off : .ok)
 
         var headDate: Date?
         if !block.head.isEmpty {
@@ -340,7 +362,8 @@ enum WorktreeService {
             locked: block.locked,
             prunable: block.prunable || !exists,
             isMain: isMain,
-            headCommitDate: headDate
+            headCommitDate: headDate,
+            access: access
         )
     }
 

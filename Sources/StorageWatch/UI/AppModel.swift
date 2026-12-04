@@ -9,6 +9,7 @@ final class AppModel {
     private let store: SettingsStore
     private let historyStore: HistoryStore
     private let sampleStore: SampleStore
+    private let onboarding: OnboardingStore
     private var monitorTask: Task<Void, Never>?
 
     // MARK: State
@@ -60,11 +61,13 @@ final class AppModel {
     init(
         store: SettingsStore = SettingsStore(),
         historyStore: HistoryStore = HistoryStore(),
-        sampleStore: SampleStore = SampleStore()
+        sampleStore: SampleStore = SampleStore(),
+        onboarding: OnboardingStore = OnboardingStore()
     ) {
         self.store = store
         self.historyStore = historyStore
         self.sampleStore = sampleStore
+        self.onboarding = onboarding
         self.settings = store.settings
         self.disk = DiskMonitor.stats()
         self.explorerPath = FSPath.home
@@ -86,6 +89,30 @@ final class AppModel {
 
     /// The file the trend is stored in.
     var samplesFileURL: URL { sampleStore.fileURL }
+
+    // MARK: - Access policy
+
+    /// Which protected personal folders may be scanned, straight from Settings.
+    var folderPolicy: ProtectedFolderPolicy { settings.folderPolicy }
+
+    /// True until the user dismisses the first-launch line on the Clean tab.
+    var showsOnboarding: Bool { !onboarding.hasSeenScanNotice }
+
+    /// Dismisses the first-launch line for good.
+    func dismissOnboarding() { onboarding.markScanNoticeSeen() }
+
+    /// Turns one protected folder on or off and rescans what that changes, so enabling a
+    /// folder shows its sizes immediately and disabling one hides them immediately.
+    func setProtectedFolder(_ folder: ProtectedFolder, enabled: Bool) {
+        updateSettings { settings in settings.setAllowed(folder, enabled) }
+        Task {
+            // Every listing taken under the old policy is now wrong in both directions: a
+            // folder just switched off still shows sizes, one just switched on shows none.
+            await ExplorerCache.shared.removeAll()
+            await refreshAll()
+            await explorerOpen(explorerPath)
+        }
+    }
 
     // MARK: - Menu title
 
@@ -156,24 +183,54 @@ final class AppModel {
             options: .init(
                 includeGeneric: settings.includeGenericCacheBreakdown,
                 genericLimit: settings.genericCacheLimit,
-                preferTrashOverCommands: settings.preferTrashOverCommands
+                preferTrashOverCommands: settings.preferTrashOverCommands,
+                folders: folderPolicy
             )
         )
         caches = entries
         lastScanAt = Date()
         rebuildQuickClean()
-        statusMessage = "Scanned \(entries.count) cache entries."
+        statusMessage = scanSummary(entries)
+    }
+
+    /// How a cache scan is reported, with the refusals called out instead of hidden.
+    private func scanSummary(_ entries: [CacheEntry]) -> String {
+        let refused = entries.filter { $0.access == .denied }.count
+        return refused == 0
+            ? "Scanned \(entries.count) cache entries."
+            : "Scanned \(entries.count) cache entries · \(refused) no access."
+    }
+
+    /// An explicit Rescan is the user asking again: forget the session's refusals so a
+    /// folder that was just granted in System Settings is measured on this pass.
+    func rescanCaches() async {
+        ScanDenials.shared.clear()
+        await refreshCaches()
     }
 
     func refreshWorktrees() async {
         isScanningWorktrees = true
         defer { isScanningWorktrees = false }
         let scan = await WorktreeService.scan(
-            options: .init(roots: settings.expandedScanRoots, staleDays: settings.staleDays)
+            options: .init(
+                roots: settings.expandedScanRoots,
+                staleDays: settings.staleDays,
+                folders: folderPolicy
+            )
         )
         worktreeScan = scan
         rebuildQuickClean()
         statusMessage = "Found \(scan.worktrees.count) worktrees (\(scan.safeCount) safe)."
+    }
+
+    func rescanWorktrees() async {
+        ScanDenials.shared.clear()
+        await refreshWorktrees()
+    }
+
+    func rescanAll() async {
+        ScanDenials.shared.clear()
+        await refreshAll()
     }
 
     func rebuildQuickClean() {
@@ -328,10 +385,17 @@ final class AppModel {
         defer { explorerLoading = false }
         let expanded = FSPath.expand(path)
         explorerPath = expanded
-        explorerNodes = await ExplorerService.children(of: expanded)
+        explorerNodes = await ExplorerService.children(of: expanded, folders: folderPolicy)
     }
 
     func explorerRefresh() async {
+        await ExplorerCache.shared.invalidate(explorerPath)
+        await explorerOpen(explorerPath)
+    }
+
+    /// Refresh in the Explorer is an explicit ask too: forget this session's refusals.
+    func rescanExplorer() async {
+        ScanDenials.shared.clear()
         await ExplorerCache.shared.invalidate(explorerPath)
         await explorerOpen(explorerPath)
     }

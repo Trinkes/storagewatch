@@ -162,7 +162,7 @@ enum SamplePolicy {
     static func items(caches: [CacheEntry], worktrees: [WorktreeInfo]) -> [String: Int64] {
         var out: [String: Int64] = [:]
         let catalogIDs = Set(CacheCatalog.definitions.map(\.id))
-        for cache in caches where cache.exists && cache.bytes > 0 && catalogIDs.contains(cache.id) {
+        for cache in caches where cache.exists && cache.bytes > 0 && cache.access == .ok && catalogIDs.contains(cache.id) {
             out[cache.id] = cache.bytes
         }
         for worktree in worktrees where !worktree.isMain && worktree.sizeBytes > 0 {

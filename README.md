@@ -15,7 +15,7 @@ and alignment, never custom-drawn widgets.
 
 ```
 swift build -c release      # build
-swift test                  # 82 tests, all hermetic (temp dirs + fake mode)
+swift test                  # 104 tests, all hermetic (temp dirs + fake mode)
 ./build-app.sh              # -> dist/StorageWatch.app
 ./make-dmg.sh               # -> dist/StorageWatch-<version>.dmg
 ```
@@ -61,6 +61,26 @@ safe each one is to remove, and reclaims them in one action.
 
 Every entry carries a measured size (`du -sk`), a last-modified date, and the exact
 command (or Trash operation) that would remove it.
+
+### Personal folders are opt-in
+
+macOS asks you once per app before it may read `~/Desktop`, `~/Documents`, `~/Downloads`
+or `~/Music`. All four are **off** by default — **Settings → Protected folders** — so
+StorageWatch never raises a prompt on its own: a switched-off subtree is skipped before
+anything reads it, and the Explorer prints the folder as `off — enable` rather than a
+size. Switch one on and it is scanned like anywhere else. Everything under `~/Library`
+is always scanned; those caches are what the app is for.
+
+### When macOS says no
+
+A size scan distinguishes three results — measured, **refused**, missing. A refused path
+prints `no access` in secondary ink with a sub-line naming the pane that can change the
+answer (*grant in System Settings → Privacy & Security → Files and Folders*, or
+*… → Full Disk Access* for a domain only FDA can reach) and a `Grant…` button that opens
+exactly that pane. The refusal is remembered for the rest of the run, so the same folder
+is never scanned — and never re-prompted — again until you press **Rescan**, the one
+action that clears the memory. An unmeasured row is never offered for reclaim: the app
+will not delete what it could not read.
 
 ## Worktree verdicts
 
@@ -185,7 +205,11 @@ The trend is built by a background sampler that appends one line to
    Reclaim Progress panel (see above).
 5. **`review` items never appear in the one-click list.** They must be cleaned
    individually.
-6. **Every subprocess is bounded.** Informational probes (`git`, `brew`, `docker`,
+6. **Nothing that was not measured is offered.** A `no access` or `off — enable` row
+   carries no size, so it is never reclaimable — the app will not delete a folder it could
+   not read, and it will not ask twice for one it was refused (see
+   [When macOS says no](#when-macos-says-no)).
+7. **Every subprocess is bounded.** Informational probes (`git`, `brew`, `docker`,
    `tmutil`) use a **5 s** timeout; the Docker probe is what keeps the scan alive when
    the daemon is unreachable — it degrades to a zero-size entry with a note instead of
    hanging. Two budgets are deliberately larger, because 5 s would produce false
@@ -318,6 +342,10 @@ After that first launch the app opens normally.
   (`~/Library/Caches`, `~/.cache`, `~/.npm`, Xcode folders, etc.), the Trash, git
   worktrees under the scan roots configured in Settings, and any directory you browse in
   the Explorer. It reads names, sizes and dates; it never reads file *contents*.
+- **What it does not read:** `~/Desktop`, `~/Documents`, `~/Downloads` and `~/Music` stay
+  untouched until you opt them in (**Settings → Protected folders**), so the app raises no
+  access prompt by itself. If you decline a prompt, that folder is left alone for the rest
+  of the run and the row says `no access` with a `Grant…` shortcut.
 - **What it deletes:** everything it removes goes to the **Trash** — nothing is deleted
   permanently — with one opt-out: package-manager maintainer commands (`uv cache clean`,
   `brew cleanup`, …) clean permanently by design. Turn on **Settings → “Always use the
@@ -336,8 +364,10 @@ Sources/StorageWatch/
   main.swift                      entry point: headless modes first, then NSApplication
   Util/Paths.swift                ~ expansion, canonical paths, byte formatting
   Util/Shell.swift                bounded subprocess runner, tool lookup, blocking/parallel helpers
-  Util/SizeMeasurer.swift         du -sk (+ du -k -d 1) with a native enumerator fallback
+  Util/SizeMeasurer.swift         du -sk (+ du -k -d 1) with a native enumerator fallback,
+                                  classifying measured / denied / missing
   Models/Models.swift             DiskStats, CacheEntry, WorktreeInfo, QuickCleanReport, ScanReport, …
+  Models/Access.swift             access states, protected-folder policy, System Settings panes
   Models/AppSettings.swift        persisted settings
   Services/DiskMonitor.swift      statfs/resourceValues stats + Trash gateway
   Services/CacheCatalog.swift     the catalog + measurement
@@ -345,6 +375,8 @@ Sources/StorageWatch/
   Services/QuickClean.swift       aggregation + ReclaimEngine (the one delete path)
   Services/ReclaimQueue.swift     live queue: per-item steps, streaming, cancel, receipt
   Services/ExplorerService.swift  lazy size browser + in-memory cache
+  Services/ScanGate.swift         session memory of refusals + the gate in front of every scan
+  Services/OnboardingStore.swift  first-launch flags in UserDefaults
   Services/HistoryStore.swift     append-only JSON log
   Services/HistoryLedger.swift    History tab view-model: totals, shares, row mapping
   Services/SampleStore.swift      append-only JSONL trend log + the sampler and its gates
@@ -355,11 +387,12 @@ Sources/StorageWatch/
   UI/                             AppModel + six SwiftUI tabs + NSStatusItem/AppDelegate
     Ledger.swift                  Terminal Ledger tokens (paper/ink/vermilion, fonts,
                                   dot leaders, ledger rows, stamps) — see DESIGN.md
+    AccessControls.swift          `Grant…` and `Enable` row controls
     ReclaimPanel.swift            live Reclaim Progress panel (queue, output, cancel)
     HistoryTab.swift              read-only run log + the free-space trend line: header, disclosing
                                   ledger rows, log footer
     Screenshot.swift              offscreen renderer behind --screenshot (both appearances)
-Tests/StorageWatchTests/          82 tests
+Tests/StorageWatchTests/          104 tests
 ```
 
 The GUI and `--dump-json` call the same services, so the headless output is a faithful
@@ -367,7 +400,7 @@ view of what the window shows.
 
 ## Tests
 
-`swift test` — 82 tests, ~3 s, all hermetic:
+`swift test` — 104 tests, ~3 s, all hermetic:
 
 - **WorktreeServiceTests** — real throwaway repositories in `FileManager.temporaryDirectory`
   (with `HOME` sandboxed and `GIT_CONFIG_NOSYSTEM=1`): merged→SAFE, dirty→REVIEW,
@@ -407,12 +440,34 @@ view of what the window shows.
   reported as values, and the concurrency cap.
 - **ReportSchemaTests / CLITests / ExplorerTests** — the published JSON schema, argument
   parsing, settings persistence, Explorer ordering/breadcrumbs/cache invalidation.
+- **SizeDenialTests** — the three-way classification every scan makes: real `du`/`ls`
+  refusal wording (and what is *not* a refusal), a genuinely unreadable directory
+  (`chmod 000`) measuring as denied rather than `0 B`, depth-one listings that keep the
+  readable child and name the refusal, missing paths staying missing, and a measured path
+  never being remembered as a refusal.
+- **ScanDenialCacheTests** — the session memory: one refusal per path (a counting
+  measurer proves `du` runs once across three scans, twice after a Rescan), refusals
+  covering whole subtrees, a refused cache path becoming a `no access` row that quick
+  clean never offers, and the `access` key in the published schema with an older dump
+  still decoding as measured.
+- **ProtectedFolderTests** — the four personal folders off by default and blocking their
+  subtree (including the `/System/Volumes/Data` route), opting one in, settings persisting
+  the toggles and tolerating a blob written before they existed, the Explorer showing
+  `off — enable` without measuring a byte, and worktree discovery never walking a
+  switched-off folder.
+- **AccessStateTests / OnboardingTests** — the row wording, `Grant…` routing between the
+  Files and Folders and Full Disk Access panes, the preflight state order, and the
+  first-launch line showing exactly once ever.
 
 No test reads the real `~` caches, deletes real files, touches the real Trash, or runs
 `docker`.
 
 ## Known limitations
 
+- A refusal is remembered **per run**, not on disk. That is deliberate: the next launch
+  gets one fresh attempt, so a folder you granted in System Settings starts being measured
+  without a restart-in-day delay — and a path that was merely busy once is never
+  blacklisted forever.
 - The trend plots free space only. Per-item sizes are recorded in every sample, but the
   per-item graphs are a later revamp.
 - Main worktree directories are not measured (the spec gathers per-worktree detail for

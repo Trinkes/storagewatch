@@ -25,6 +25,9 @@ struct CleanTab: View {
     private var page: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
+                if model.showsOnboarding {
+                    onboardingLine
+                }
                 header
                 itemList
                 if let receipt = model.lastReceipt {
@@ -35,6 +38,26 @@ struct CleanTab: View {
             .padding(.top, 20)
             .padding(.bottom, 24)
         }
+    }
+
+    // MARK: - First launch
+
+    /// The one line that says what this app reads and what it does not. Printed once ever,
+    /// dismissed once ever — the flag is set for good when the line goes away.
+    private var onboardingLine: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(OnboardingStore.scanNotice)
+                .font(Ledger.mono(11))
+                .foregroundStyle(Ledger.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            Button("Dismiss") { model.dismissOnboarding() }
+                .controlSize(.small)
+                .font(Ledger.prose(.caption))
+                .accessibilityLabel("Dismiss the first-launch note")
+        }
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) { Hairline() }
     }
 
     // MARK: - Page top
@@ -161,11 +184,12 @@ struct CleanTab: View {
                     .controlSize(.small)
                     .font(Ledger.prose(.caption))
                 Button(model.isScanningCaches ? "···" : "Rescan") {
-                    Task { await model.refreshAll() }
+                    Task { await model.rescanAll() }
                 }
                 .controlSize(.small)
                 .font(Ledger.prose(.caption))
                 .disabled(model.isScanningCaches || model.isScanningWorktrees)
+                .help("Measure everything again. Clears this session's refusals.")
             }
             .padding(.top, 16)
             .padding(.bottom, 2)

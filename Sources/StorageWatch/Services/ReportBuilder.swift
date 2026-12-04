@@ -11,6 +11,8 @@ struct ReportOptions: Sendable {
     var includeGenericCaches: Bool = true
     var genericCacheLimit: Int = 30
     var now: Date = Date()
+    /// Protected personal folders the user opted in to (Settings → Protected folders).
+    var folders: ProtectedFolderPolicy = ProtectedFolderPolicy()
 
     static func from(_ settings: AppSettings) -> ReportOptions {
         ReportOptions(
@@ -18,7 +20,8 @@ struct ReportOptions: Sendable {
             staleDays: settings.staleDays,
             preferTrashOverCommands: settings.preferTrashOverCommands,
             includeGenericCaches: settings.includeGenericCacheBreakdown,
-            genericCacheLimit: settings.genericCacheLimit
+            genericCacheLimit: settings.genericCacheLimit,
+            folders: settings.folderPolicy
         )
     }
 }
@@ -81,7 +84,8 @@ enum ReportBuilder {
                 includeGeneric: options.includeGenericCaches,
                 genericLimit: options.genericCacheLimit,
                 now: options.now,
-                preferTrashOverCommands: options.preferTrashOverCommands
+                preferTrashOverCommands: options.preferTrashOverCommands,
+                folders: options.folders
             )
         )
     }
@@ -89,7 +93,7 @@ enum ReportBuilder {
     private static func includeWorktreeTask(_ options: ReportOptions) async -> WorktreeScan {
         guard options.includeWorktrees else { return WorktreeScan(worktrees: [], totalBytes: 0, reclaimableBytes: 0) }
         return await WorktreeService.scan(
-            options: .init(roots: options.scanRoots, staleDays: options.staleDays, now: options.now)
+            options: .init(roots: options.scanRoots, staleDays: options.staleDays, now: options.now, folders: options.folders)
         )
     }
 }
@@ -308,7 +312,7 @@ enum CLI {
         switch section {
         case "worktrees":
             let scan = options.includeWorktrees
-                ? await WorktreeService.scan(options: .init(roots: options.scanRoots, staleDays: options.staleDays, now: options.now))
+                ? await WorktreeService.scan(options: .init(roots: options.scanRoots, staleDays: options.staleDays, now: options.now, folders: options.folders))
                 : WorktreeScan(worktrees: [], totalBytes: 0, reclaimableBytes: 0)
             return JSONOutput.emit(WorktreeSection(worktrees: scan.worktrees, totalBytes: scan.totalBytes, reclaimableBytes: scan.reclaimableBytes))
         case "caches":
@@ -317,7 +321,8 @@ enum CLI {
                     includeGeneric: options.includeGenericCaches,
                     genericLimit: options.genericCacheLimit,
                     now: options.now,
-                    preferTrashOverCommands: options.preferTrashOverCommands
+                    preferTrashOverCommands: options.preferTrashOverCommands,
+                    folders: options.folders
                 )
             )
             return JSONOutput.emit(CacheSection(caches: entries))

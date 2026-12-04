@@ -20,6 +20,9 @@ struct CachesTab: View {
     /// Ledger sections, in print order. Presentation only — the catalog itself is
     /// untouched.
     private enum Section: String, CaseIterable {
+        /// Rows macOS refused. Printed first: they are the only ones the user can act on,
+        /// and a size-sorted ledger would bury them at the bottom of their group.
+        case needsAccess = "Needs access"
         case packages = "Packages"
         case xcode = "Xcode"
         case browsers = "Browsers"
@@ -54,10 +57,14 @@ struct CachesTab: View {
     }
 
     private var sections: [(section: Section, items: [CacheEntry])] {
-        Section.allCases.compactMap { section in
-            let items = entries.filter { Section.section(for: $0) == section }
+        let refused = entries.filter { $0.access == .denied }
+        var grouped: [(section: Section, items: [CacheEntry])] = []
+        if !refused.isEmpty { grouped.append((.needsAccess, refused)) }
+        grouped += Section.allCases.filter { $0 != .needsAccess }.compactMap { section in
+            let items = entries.filter { Section.section(for: $0) == section && $0.access != .denied }
             return items.isEmpty ? nil : (section, items)
         }
+        return grouped
     }
 
     var body: some View {
@@ -79,7 +86,12 @@ struct CachesTab: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(sections, id: \.section) { group in
-                            SectionRule(group.section.rawValue, trailing: "\(group.items.count)")
+                            SectionRule(
+                                group.section.rawValue,
+                                trailing: group.section == .needsAccess
+                                    ? "\(group.items.count) · grant to measure"
+                                    : "\(group.items.count)"
+                            )
                             ForEach(group.items) { entry in
                                 row(entry)
                             }
@@ -124,9 +136,10 @@ struct CachesTab: View {
                 .frame(maxWidth: 260)
             Spacer()
             Button(model.isScanningCaches ? "···" : "Rescan") {
-                Task { await model.refreshCaches() }
+                Task { await model.rescanCaches() }
             }
             .disabled(model.isScanningCaches)
+            .help("Measure the catalog again. Clears this session's refusals, so a folder you just granted is picked up.")
         }
         .padding(16)
     }
@@ -136,9 +149,10 @@ struct CachesTab: View {
         LedgerRow(secondary: entry.path.isEmpty ? "—" : entry.path, note: markers(for: entry)) {
             LedgerLine(
                 name: entry.name,
-                badge: entry.safety.label,
-                badgeColor: entry.safety == .safe ? Ledger.inkSecondary : Ledger.accent,
-                size: entry.exists ? Ledger.size(entry.bytes) : Ledger.blank,
+                badge: entry.access.label ?? entry.safety.label,
+                badgeColor: badgeColor(for: entry),
+                size: entry.access == .ok && entry.exists ? Ledger.size(entry.bytes) : Ledger.blank,
+                sizeColor: entry.access == .ok ? Ledger.ink : Ledger.inkSecondary,
                 age: Ledger.age(entry.lastModified)
             ) {
                 actions(for: entry)
@@ -146,11 +160,19 @@ struct CachesTab: View {
         }
     }
 
+    /// The access state is printed in secondary ink; only the `review` tier is vermilion.
+    private func badgeColor(for entry: CacheEntry) -> Color {
+        if entry.access != .ok { return Ledger.inkSecondary }
+        return entry.safety == .safe ? Ledger.inkSecondary : Ledger.accent
+    }
+
     /// Secondary signals stay monochrome: opacity and wording, never a second hue.
+    /// A row that could not be measured says so first, with the pane that can fix it.
     private func markers(for entry: CacheEntry) -> String? {
         var parts: [String] = []
+        if let hint = entry.access.hint(for: entry.path) { parts.append(hint) }
         if entry.requiresDaemon { parts.append("needs Docker daemon") }
-        if !entry.exists { parts.append("not present") }
+        if !entry.exists && entry.access == .ok { parts.append("not present") }
         if let note = entry.note { parts.append(note) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -158,22 +180,33 @@ struct CachesTab: View {
     @ViewBuilder
     private func actions(for entry: CacheEntry) -> some View {
         HStack(spacing: 6) {
-            if entry.cleanerKind == .trashFolder {
-                Button("Open Trash") { Trash.openInFinder() }
-                    .controlSize(.small)
-            } else if entry.isDocker {
-                Button("Prune dangling") { pending = entry }
-                    .controlSize(.small)
-                    .ledgerAccent()
-                    .disabled(entry.cleanCommand == nil)
-            } else if entry.exists && entry.bytes > 0 {
-                Button("Clean") { pending = entry }
-                    .controlSize(.small)
-                    .ledgerAccent()
-            } else {
-                Button("Reveal") { reveal(entry.path) }
-                    .controlSize(.small)
-                    .disabled(!FSPath.exists(entry.path))
+            // Nothing is offered for a row that was never measured: no Clean without a
+            // size, and no delete on a folder the app could not even read.
+            switch entry.access {
+            case .denied:
+                GrantAccessButton(path: entry.path)
+            case .off:
+                if let folder = ProtectedFolder.containing(entry.path) {
+                    EnableFolderButton(folder: folder)
+                }
+            case .ok:
+                if entry.cleanerKind == .trashFolder {
+                    Button("Open Trash") { Trash.openInFinder() }
+                        .controlSize(.small)
+                } else if entry.isDocker {
+                    Button("Prune dangling") { pending = entry }
+                        .controlSize(.small)
+                        .ledgerAccent()
+                        .disabled(entry.cleanCommand == nil)
+                } else if entry.exists && entry.bytes > 0 {
+                    Button("Clean") { pending = entry }
+                        .controlSize(.small)
+                        .ledgerAccent()
+                } else {
+                    Button("Reveal") { reveal(entry.path) }
+                        .controlSize(.small)
+                        .disabled(!FSPath.exists(entry.path))
+                }
             }
         }
     }

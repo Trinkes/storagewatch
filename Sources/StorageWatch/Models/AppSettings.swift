@@ -19,6 +19,10 @@ struct AppSettings: Codable, Sendable, Equatable {
     var genericCacheLimit: Int
     /// How often the trend sampler records a storage sample.
     var sampleInterval: SampleInterval
+    /// Personal folders the user opted in to scanning (Settings → Protected folders).
+    /// Empty by default: Desktop, Documents, Downloads and Music stay untouched until the
+    /// user says otherwise, so the app never raises an access prompt on its own.
+    var protectedFolders: [ProtectedFolder]
 
     static let `default` = AppSettings(
         scanRoots: [
@@ -36,11 +40,26 @@ struct AppSettings: Codable, Sendable, Equatable {
         preferTrashOverCommands: false,
         includeGenericCacheBreakdown: true,
         genericCacheLimit: 30,
-        sampleInterval: .default
+        sampleInterval: .default,
+        protectedFolders: []
     )
 
     /// Expands `~` in every scan root.
     var expandedScanRoots: [String] { scanRoots.map { FSPath.expand($0) } }
+
+    /// The scan policy the protected-folder toggles add up to.
+    var folderPolicy: ProtectedFolderPolicy { ProtectedFolderPolicy(enabled: Set(protectedFolders)) }
+
+    /// Opt-in state for one folder, for the Settings checkbox.
+    func isAllowed(_ folder: ProtectedFolder) -> Bool { protectedFolders.contains(folder) }
+
+    /// Sets one opt-in, keeping the stored list in `ProtectedFolder.allCases` order so the
+    /// persisted JSON is stable.
+    mutating func setAllowed(_ folder: ProtectedFolder, _ enabled: Bool) {
+        var on = Set(protectedFolders)
+        if enabled { on.insert(folder) } else { on.remove(folder) }
+        protectedFolders = ProtectedFolder.allCases.filter { on.contains($0) }
+    }
 }
 
 extension AppSettings {
@@ -59,6 +78,10 @@ extension AppSettings {
         includeGenericCacheBreakdown = c.lenient(Bool.self, .includeGenericCacheBreakdown) ?? defaults.includeGenericCacheBreakdown
         genericCacheLimit = c.lenient(Int.self, .genericCacheLimit) ?? defaults.genericCacheLimit
         sampleInterval = c.lenient(SampleInterval.self, .sampleInterval) ?? defaults.sampleInterval
+        // Settings written before the opt-ins existed simply have none: everything personal
+        // stays off, which is the safe reading.
+        let stored = c.lenient([ProtectedFolder].self, .protectedFolders) ?? []
+        protectedFolders = ProtectedFolder.allCases.filter { stored.contains($0) }
     }
 }
 

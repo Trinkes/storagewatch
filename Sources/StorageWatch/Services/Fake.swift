@@ -44,10 +44,17 @@ enum Fake {
         ("Figma", 120 * mb),
     ]
 
+    /// Catalog ids fake mode reports as **refused**, so the `no access` row design is
+    /// visible in `--screenshot caches` without a real macOS denial. Safari's cache is
+    /// the realistic example: `~/Library/Caches/com.apple.Safari` is a Full Disk Access
+    /// domain, which is also what the row's `Grant…` button has to route to.
+    static let deniedCacheIDs: Set<String> = ["safari-cache"]
+
     static func caches(now: Date = Date()) -> [CacheEntry] {
         var entries: [CacheEntry] = CacheCatalog.definitions.map { definition in
             var paths = definition.paths.map { CacheCatalog.expand($0, home: FSPath.home) }
-            let bytes = cacheSizes[definition.id] ?? 0
+            let refused = deniedCacheIDs.contains(definition.id)
+            let bytes = refused ? 0 : (cacheSizes[definition.id] ?? 0)
             let isDocker = definition.kind == .dockerPrune
             if isDocker { paths = [CacheCatalog.expand("~/Library/Containers/com.docker.docker", home: FSPath.home)] }
             return CacheEntry(
@@ -61,8 +68,12 @@ enum Fake {
                 cleanerKind: definition.kind,
                 cleanCommand: definition.tool.map { [$0] + definition.arguments },
                 requiresDaemon: isDocker,
-                exists: bytes > 0,
-                note: isDocker ? "Simulated: 4 dangling images (fake mode)." : definition.note
+                // A refused folder is still there — the OS just would not read it.
+                exists: refused || bytes > 0,
+                note: isDocker
+                    ? "Simulated: 4 dangling images (fake mode)."
+                    : (refused ? "Simulated: macOS refused this read (fake mode)." : definition.note),
+                access: refused ? .denied : .ok
             )
         }
 
@@ -230,7 +241,7 @@ enum Fake {
         ]
     }
 
-    static func explorerChildren(of path: String) -> [ExplorerNode] {
+    static func explorerChildren(of path: String, folders: ProtectedFolderPolicy = ProtectedFolderPolicy()) -> [ExplorerNode] {
         let table: [String: [(String, Int64)]] = [
             "/System/Volumes/Data": [
                 ("Users", 312 * gb),
@@ -259,14 +270,18 @@ enum Fake {
         ]
         return rows
             .map { name, bytes in
-                ExplorerNode(
-                    path: (base as NSString).appendingPathComponent(name),
+                let child = (base as NSString).appendingPathComponent(name)
+                // A personal folder the user has not opted in to is shown, never measured.
+                let off = folders.isDisabledRoot(child)
+                return ExplorerNode(
+                    path: child,
                     name: name,
-                    bytes: bytes,
+                    bytes: off ? 0 : bytes,
                     isDirectory: true,
                     isSymbolicLink: false,
-                    childCount: Int.random(in: 3...400),
-                    modified: Date().addingTimeInterval(-Double.random(in: 0...30) * 86_400)
+                    childCount: off ? nil : Int.random(in: 3...400),
+                    modified: Date().addingTimeInterval(-Double.random(in: 0...30) * 86_400),
+                    access: off ? .off : .ok
                 )
             }
             .sorted { $0.bytes > $1.bytes }
