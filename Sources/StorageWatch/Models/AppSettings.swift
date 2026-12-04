@@ -1,0 +1,92 @@
+import Foundation
+
+/// User-configurable settings, persisted as JSON in UserDefaults.
+struct AppSettings: Codable, Sendable, Equatable {
+    /// Roots scanned for git repositories / worktrees.
+    var scanRoots: [String]
+    /// Alert when free space drops below this many bytes.
+    var alertThresholdBytes: Int64
+    /// A clean, merged worktree must be idle for more than this many days to be SAFE.
+    var staleDays: Double
+    /// Poll interval for the disk monitor, in seconds.
+    var pollIntervalSeconds: Int
+    /// When true the app never runs maintainer commands (`uv cache clean`, `brew cleanup`)
+    /// and moves cache directories to the Trash instead.
+    var preferTrashOverCommands: Bool
+    /// Include the per-app breakdown of ~/Library/Caches in scans.
+    var includeGenericCacheBreakdown: Bool
+    /// Maximum number of generic per-app cache entries to report.
+    var genericCacheLimit: Int
+
+    static let `default` = AppSettings(
+        scanRoots: [
+            "~/projects",
+            "~/src",
+            "~/dev",
+            "~/work",
+            "~/.claude/worktrees",
+            "~/.cursor/worktrees",
+            "~/.codex/worktrees",
+        ],
+        alertThresholdBytes: 20 * 1_000 * 1_000 * 1_000,
+        staleDays: 7,
+        pollIntervalSeconds: 60,
+        preferTrashOverCommands: false,
+        includeGenericCacheBreakdown: true,
+        genericCacheLimit: 30
+    )
+
+    /// Expands `~` in every scan root.
+    var expandedScanRoots: [String] { scanRoots.map { FSPath.expand($0) } }
+}
+
+/// Persistence for `AppSettings`. Backed by UserDefaults for the GUI; tests inject a
+/// scratch `UserDefaults` suite or use `AppSettingsStore(inMemory:)`.
+@MainActor
+final class SettingsStore {
+    private static let key = "pt.trinkes.storagewatch.settings"
+
+    private let defaults: UserDefaults
+    private(set) var settings: AppSettings
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.settings = AppSettings.default
+        load()
+    }
+
+    static func inMemory() -> SettingsStore {
+        SettingsStore(defaults: UserDefaults(suiteName: "pt.trinkes.storagewatch.tests.\(UUID().uuidString)") ?? .standard)
+    }
+
+    func load() {
+        guard let raw = defaults.string(forKey: Self.key), let data = raw.data(using: .utf8) else { return }
+        if let decoded = try? JSONDecoder.settingsDecoding.decode(AppSettings.self, from: data) {
+            settings = decoded
+        }
+    }
+
+    func update(_ mutate: (inout AppSettings) -> Void) {
+        mutate(&settings)
+        if let data = try? JSONEncoder.settingsEncoding.encode(settings), let raw = String(data: data, encoding: .utf8) {
+            defaults.set(raw, forKey: Self.key)
+        }
+    }
+}
+
+extension JSONDecoder {
+    /// Shared decoder: ISO8601 dates, which is what the encoder writes.
+    static var settingsDecoding: JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+}
+
+extension JSONEncoder {
+    static var settingsEncoding: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+}

@@ -1,0 +1,35 @@
+# StorageWatch — UI direction: "Terminal Ledger"
+
+Aesthetic: an old accounting ledger printed on warm paper. Information-dense, zero chrome, monospace-first. The distinctiveness lives in type, alignment and one accent colour — navigation and controls stay native macOS (SwiftUI, standard windows, real buttons/menus).
+
+## Tokens (define once, use everywhere)
+- Paper: #F5F0E6 (light) / ink #201A14. Dark mode: warm charcoal paper #1E1B17, off-white ink #EDE6D8 — respect prefers-color-scheme.
+- Accent: exactly ONE — ledger vermilion #B3401F. Reserved exclusively for: reclaim/delete actions, over-threshold warnings, and the SAFE verdict stamp. Nothing else uses colour.
+- Secondary text: ink at 65% opacity (55% measured ~3.7:1 on the light paper and failed the AA hard rule for small text). Tertiary annotations: ink at 55%. Rules: 1px hairlines at ink 15% opacity. No shadows, no rounded cards, no gradients, no icon-in-tinted-circle, no emoji.
+- Type: system monospaced font (`.system(.body, design: .monospaced)`) for ALL numerals, paths, sizes, dates; proportional system font only for prose labels and buttons. Tabular figures everywhere numbers appear.
+
+## The ledger row (core component, reused on every tab)
+`NAME ················································································································································································································································································································································································································ SIZE  AGE  [action]`
+- Left: entry name (proportional). Middle: dot leader filling the gap. Right: fixed-width columns — size (8 chars, right-aligned, e.g. "  8.2 GB"), age ("41d"), then optional action.
+- Implement dot leader as a view that fills with "·" glyphs or a baseline-dotted rule — must stay crisp, no clipping at any window width.
+- Rows separated by hairline rules; row height generous (~34px) for legibility.
+
+## Per-screen
+- **Clean (Quick Clean):** header block like a ledger page top: "RECLAIMABLE — 2026-12-04" small-caps letterspaced, then the grand total as the ONE big moment: 48pt monospaced numeral with "GB" small beside it, vermilion underline rule. Checkbox list of ledger rows (native checkboxes). The Reclaim button: solid vermilion, white text, native shape. After a clean, a receipt line prints at the bottom: "RECLAIMED 33.4 GB · 6 ENTRIES · 12:04" in monospace, ink at 65%.
+- **Reclaim Progress (inline takeover of the Clean tab, never a modal):** page top reads "RECLAIMING — 2026-12-04 14:18" with the running total as the same 48pt monospaced numeral and a thin vermilion progress rule under it; `n/N` entries sits opposite with the native ink-outline Cancel button. The queue is one ledger row per entry — `NAME ··· STATUS [bytes]` — status walking `queued → running → done +7.8 GB` (ink) or `FAILED <one-line reason>` (vermilion, the only colour use), with the exact maintainer command or `Move to Trash: <path>` as the row's sub-line once it starts. Under the queue, an "OUTPUT" block tails the last 8 lines of the running command in monospace, auto-scrolled, `···` instead of a spinner. When the run ends the receipt line prints, failed entries are listed with their reasons, and the page stays until dismissed.
+- **Caches:** ledger rows grouped by section (PACKAGES / XCODE / BROWSERS / SYSTEM) with small-caps section rules. Safety badge = text stamp "safe"/"review" in 10pt letterspaced caps; "safe" in ink, "review" in vermilion.
+- **Worktrees:** rows with repo/branch, size, idle days; verdict as a stamp: SAFE (vermilion outlined stamp, rotated -4°, like a rubber stamp), REVIEW (ink outline), KEEP (plain). Main worktrees indented, no stamp.
+- **Explorer:** breadcrumb path as a single monospace line with " / " separators; rows are ledger rows with proportion bar UNDER the row baseline — a 2px ink rule whose filled fraction = share of parent (no gradients, no animation beyond width).
+- **Settings:** plain native forms on paper; no cards.
+- **Menu bar item:** monospaced "12.4 GB" text, no icon.
+
+## Delight (max two moments, no more)
+1. The SAFE stamp rotated like a rubber stamp.
+2. The receipt line after cleaning (printed again when the Reclaim Progress panel closes).
+
+## Hard rules
+- One accent colour. If something needs a second signal, use weight or opacity, not hue.
+- Never hand-roll buttons/checkboxes/menus — native controls, restyled only via tint/font.
+- WCAG AA contrast for ink on paper and vermilion on paper; visible focus rings.
+- Empty states: one centered monospace line "nothing to reclaim — disk healthy" style, not an illustration.
+- Loading: rows show "···" in the size column while measuring; no spinners.

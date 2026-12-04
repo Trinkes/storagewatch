@@ -1,0 +1,14 @@
+.build/
+dist/
+.swiftpm/
+*.xcodeproj
+.DS_Store
+Package.resolved
+
+# Internal working docs — not part of the public set
+BRIEF.md
+RECLAIM-PROGRESS.md
+HISTORY-SCREEN.md
+PI-REPORT.md
+PI-NEEDS-INPUT.md
+PUBLIC-SCRUB.md

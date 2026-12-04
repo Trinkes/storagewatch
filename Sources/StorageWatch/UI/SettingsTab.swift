@@ -1,0 +1,205 @@
+import SwiftUI
+
+/// Scan roots, alert threshold, staleness window and the Trash/command policy.
+/// Plain native controls on paper — no cards, sections are small-caps rules.
+struct SettingsTab: View {
+    @Environment(AppModel.self) private var model
+    @State private var newRoot = ""
+
+    private var thresholdGB: Binding<Double> {
+        Binding(
+            get: { Double(model.settings.alertThresholdBytes) / 1_000_000_000 },
+            set: { value in
+                model.updateSettings { settings in settings.alertThresholdBytes = Int64(value * 1_000_000_000) }
+            }
+        )
+    }
+
+    private var staleDays: Binding<Double> {
+        Binding(
+            get: { model.settings.staleDays },
+            set: { value in model.updateSettings { settings in settings.staleDays = value } }
+        )
+    }
+
+    private var pollInterval: Binding<Double> {
+        Binding(
+            get: { Double(model.settings.pollIntervalSeconds) },
+            set: { value in model.updateSettings { settings in settings.pollIntervalSeconds = Int(value) } }
+        )
+    }
+
+    private var genericLimit: Binding<Double> {
+        Binding(
+            get: { Double(model.settings.genericCacheLimit) },
+            set: { value in model.updateSettings { settings in settings.genericCacheLimit = Int(value) } }
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                SectionRule("Disk alert")
+
+                field("Warn when free space drops below", value: String(format: "%.0f GB", thresholdGB.wrappedValue), warning: model.isLowSpace) {
+                    Slider(value: thresholdGB, in: 1...100, step: 1)
+                }
+
+                fieldRow("Poll interval") {
+                    Stepper("\(model.settings.pollIntervalSeconds) s", value: pollInterval, in: 15...900, step: 15)
+                }
+                fieldRow("Per-app breakdown of ~/Library/Caches") {
+                    Toggle("", isOn: Binding(
+                        get: { model.settings.includeGenericCacheBreakdown },
+                        set: { value in model.updateSettings { settings in settings.includeGenericCacheBreakdown = value } }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                }
+                fieldRow("Top app caches listed") {
+                    Stepper("\(model.settings.genericCacheLimit)", value: genericLimit, in: 5...100, step: 5)
+                }
+
+                SectionRule("Worktrees")
+
+                field("Idle threshold for SAFE verdict", value: String(format: "%.0f days", staleDays.wrappedValue)) {
+                    Slider(value: staleDays, in: 0...90, step: 1)
+                }
+                noteRow("A linked worktree is SAFE only when it is clean, merged (or squash-merged) into the default branch, unlocked and idle for longer than this.")
+
+                SectionRule("Deletion policy")
+
+                fieldRow("Always use the Trash (skip maintainer commands)") {
+                    Toggle("", isOn: Binding(
+                        get: { model.settings.preferTrashOverCommands },
+                        set: { value in model.updateSettings { settings in settings.preferTrashOverCommands = value } }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.checkbox)
+                }
+                noteRow("Off: package managers clean themselves (`uv cache clean`, `brew cleanup -s`) which deletes permanently. On: cache directories are moved to the Trash instead. The Trash itself is never emptied by StorageWatch.")
+
+                SectionRule("Scan roots", trailing: "\(model.settings.scanRoots.count)")
+
+                ForEach(model.settings.scanRoots, id: \.self) { root in
+                    HStack(spacing: 10) {
+                        Text(root)
+                            .font(Ledger.mono(.callout))
+                            .foregroundStyle(Ledger.ink)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Button(role: .destructive) {
+                            model.updateSettings { settings in
+                                settings.scanRoots.removeAll { $0 == root }
+                            }
+                        } label: {
+                            Text("REMOVE")
+                                .font(Ledger.caption())
+                                .tracking(1.2)
+                                .foregroundStyle(Ledger.accent)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(model.settings.scanRoots.count <= 1)
+                    }
+                    .frame(minHeight: 28)
+                    .padding(.vertical, 4)
+                    .overlay(alignment: .bottom) { Hairline() }
+                }
+
+                HStack(spacing: 10) {
+                    TextField("add root, e.g. ~/src or /Volumes/External/repos", text: $newRoot)
+                        .textFieldStyle(.roundedBorder)
+                        .font(Ledger.mono(.callout))
+                        .onSubmit(addRoot)
+                    Button("Add", action: addRoot)
+                        .disabled(newRoot.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .padding(.vertical, 8)
+
+                SectionRule("History")
+
+                figureRow("Runs recorded", "\(model.historyTotals.runs)")
+                figureRow("Items removed", "\(model.historyTotals.itemsRemoved)")
+                figureRow("Reclaimed", ByteFormat.string(model.historyTotals.bytesReclaimed))
+                noteRow("Stored at ~/Library/Application Support/StorageWatch/history.json")
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .ledgerPage()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Rows
+
+    /// Label on the left, native control on the right, hairline underneath.
+    private func fieldRow<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(Ledger.prose())
+            Spacer(minLength: 16)
+            control()
+        }
+        .frame(minHeight: 28, alignment: .leading)
+        .padding(.vertical, 5)
+        .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    /// A label with its monospace figure, then a full-width control beneath.
+    /// `warning` promotes the figure and the control to the single accent colour.
+    private func field<Control: View>(_ label: String, value: String, warning: Bool = false, @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(label).font(Ledger.prose())
+                Spacer()
+                Text(value)
+                    .font(Ledger.mono(.callout))
+                    .foregroundStyle(warning ? Ledger.accent : Ledger.ink)
+            }
+            control()
+                .frame(maxWidth: 420, alignment: .leading)
+                .tint(warning ? Ledger.accent : Ledger.ink)
+        }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    /// Prose explanation, printed quiet and small.
+    private func noteRow(_ text: String) -> some View {
+        Text(text)
+            .font(Ledger.prose(.caption))
+            .foregroundStyle(Ledger.inkSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+            .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    /// Small-caps label dotted to a monospace figure.
+    private func figureRow(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 10) {
+            Text(label.uppercased())
+                .font(Ledger.caption())
+                .tracking(1.4)
+                .foregroundStyle(Ledger.inkSecondary)
+            DotLeader(pointSize: 9)
+            Text(value)
+                .font(Ledger.mono(.callout))
+                .fixedSize()
+        }
+        .frame(minHeight: 26, alignment: .leading)
+        .padding(.vertical, 4)
+        .overlay(alignment: .bottom) { Hairline() }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func addRoot() {
+        let trimmed = newRoot.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        model.updateSettings { settings in
+            if !settings.scanRoots.contains(trimmed) { settings.scanRoots.append(trimmed) }
+        }
+        newRoot = ""
+    }
+}
