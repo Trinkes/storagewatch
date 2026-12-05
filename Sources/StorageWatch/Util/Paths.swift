@@ -120,4 +120,16 @@ enum ByteFormat {
         }
         return "\(bytes) B"
     }
+
+    /// "41" — the gigabyte count on its own, with no unit attached, floored and never
+    /// negative. The menu-bar stack prints the number big and the unit small, so the two
+    /// halves of the figure are drawn apart and only ever meet in the tooltip.
+    ///
+    /// Unlike `wholeString(_:)` this never steps down to MB or up to TB: the caption under the
+    /// number says `GB free`, so the digits above it are always gigabytes — a nearly-full
+    /// disk reads `0`, which is the truth at that resolution.
+    static func wholeGigabytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "0" }
+        return "\(bytes / 1_000_000_000)"
+    }
 }

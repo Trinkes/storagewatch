@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import Foundation
 
 // MARK: - Menu-bar disk gauge
@@ -8,11 +9,13 @@ import Foundation
 // the tier, the fill mapping and the strings — so they are unit-testable without a status
 // item, and `AppDelegate` only pushes values at the button.
 //
-// The default style, `Bar`, is the classic RAM monitor: a slim 18 × 6 pt horizontal track
-// filled from the left with the used share, next to the free-space figure in whole gigabytes
-// (` 41 GB`). Only the fill carries the tier's colour: the track stays neutral ink and the
-// digits stay the menu bar's own label colour, so the title reads the same on a light bar, a
-// dark bar and a blue wallpaper. The cylinder that replaced the ring — a 16 pt hard-drive
+// The default style, `Stack`, spends the status bar's whole thickness on the number: the
+// free-space figure in whole gigabytes drawn big, and the unit it belongs to — `GB free` —
+// drawn small underneath. The big line is always the menu bar's own label colour, so it reads
+// on a light bar, a dark bar and a blue wallpaper alike; only the small line takes a hue, and
+// only at the two pressure tiers. The next style down, `Bar`, is the classic RAM monitor: a
+// slim 18 × 6 pt track filled from the left with the used share, next to the free-space figure
+// in whole gigabytes (` 41 GB`). The cylinder that replaced the ring — a 16 pt hard-drive
 // silhouette that fills from the bottom like a fuel tank — is still there as the `Disk`
 // style. Where a glyph carries no digits, the exact figures live in the two places it cannot
 // reach: the tooltip and the first line of the dropdown, which every style shares.
@@ -27,7 +30,8 @@ enum GaugeTier: Sendable, Equatable {
     /// Running out.
     case alert
 
-    /// The fill colour — and the outline colour at the two pressure tiers.
+    /// The fill colour — and the outline colour of the cylinder, and the caption colour of the
+    /// stack, at the two pressure tiers.
     ///
     /// Amber is a deliberate menu-bar-only exception to the theme's one-accent rule
     /// (DESIGN.md): the glyph has no weight or opacity to fall back on at 16 pt, so the
@@ -198,6 +202,78 @@ enum MenuBarGauge {
         return min(max(interior.width * CGFloat(share), barMinFillWidth), interior.width)
     }
 
+    // MARK: Stack geometry
+    //
+    // The `Stack` style is two lines inside one image: the free-space figure in whole
+    // gigabytes drawn big, and the unit it belongs to drawn small underneath. The box is
+    // 20 pt tall — a point of air inside the ~22 pt status bar, so the system never scales
+    // the pair down — and as wide as the wider of the two lines needs, which at these sizes
+    // is always the caption. Both lines are placed by baseline and centred on each other, so
+    // the figure never shifts its baseline when the digit count changes: `5`, `41` and `512`
+    // sit on the same line, and the item keeps one steady width between polls.
+
+    /// Height of the stack box, in points — inside the status bar's own thickness.
+    static let stackHeight: CGFloat = 20
+    /// The status bar's thickness, the ceiling the box has to stay under.
+    static let stackBarThickness: CGFloat = 22
+    /// Point size of the big line: the free-space figure.
+    static let stackBigSize: CGFloat = 12
+    /// Point size of the small line: the unit the figure is counted in.
+    static let stackSmallSize: CGFloat = 7
+    /// Letterspacing on the small line, in points. At 7 pt the words run together without it.
+    static let stackTracking: CGFloat = 0.8
+    /// Air between the two lines of ink: the big baseline down to the top of the small caps.
+    static let stackGap: CGFloat = 2.5
+    /// Air held at each side of the box, so neither line is flush with its edge.
+    static let stackAir: CGFloat = 1
+
+    /// The face of the big line: mono bold, so the digits keep their column between polls.
+    static var stackBigFont: NSFont {
+        NSFont.monospacedSystemFont(ofSize: stackBigSize, weight: .bold)
+    }
+
+    /// The face of the small line: the same mono, half the size.
+    static var stackSmallFont: NSFont {
+        NSFont.monospacedSystemFont(ofSize: stackSmallSize, weight: .regular)
+    }
+
+    /// The height of the ink: the big line's cap height, the gap, the small line's cap height.
+    /// Both lines are counted up from their baseline — digits and caps have no descenders — so
+    /// this is the whole vertical story of the glyph, and it is what the box centres.
+    static var stackBlockHeight: CGFloat {
+        stackBigFont.capHeight + stackGap + stackSmallFont.capHeight
+    }
+
+    /// The baseline of the big line, in the box's own bottom-up coordinates.
+    static func stackBigBaseline(in bounds: NSRect) -> CGFloat {
+        bounds.midY - stackBlockHeight / 2 + stackSmallFont.capHeight + stackGap
+    }
+
+    /// The baseline of the small line — its ink sits above it and stops there, so this is also
+    /// the floor of the drawn block.
+    static func stackSmallBaseline(in bounds: NSRect) -> CGFloat {
+        bounds.midY - stackBlockHeight / 2
+    }
+
+    /// The advance Core Text gives one line of the stack — the same measurement the drawing
+    /// centres on, so the box and the ink can never disagree about where the middle is. The ink
+    /// is a placeholder: colour takes no part in an advance.
+    static func stackAdvance(_ text: String, font: NSFont, tracking: CGFloat = 0) -> CGFloat {
+        let line = stackLine(text, font: font, color: .black, tracking: tracking)
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    /// Width of the whole stack for one figure, in points: the wider of the two lines plus the
+    /// air on each side, rounded up to a whole point so the box and its pixels line up. The
+    /// caption is the wider line at every figure the app can show, so the width does not move
+    /// as the number of digits does.
+    static func stackWidth(free: Int64) -> CGFloat {
+        ceil(max(
+            stackAdvance(stackFigure(free: free), font: stackBigFont),
+            stackAdvance(stackCaption, font: stackSmallFont, tracking: stackTracking)
+        ) + stackAir * 2)
+    }
+
     // MARK: Colours
 
     /// The middle tier: ochre amber, dark enough to hold AA on a light menu bar and lifted
@@ -230,6 +306,30 @@ enum MenuBarGauge {
     /// saturated wallpaper alike, and label colour is the one ink that is guaranteed to; the
     /// fill is already carrying the pressure.
     static var barTitleColor: NSColor { NSColor.labelColor }
+
+    /// The stack's big line: the menu bar's own label colour at every tier, with no tier
+    /// argument to ignore either. The figure is the one thing in the title the eye is looking
+    /// for, so it keeps the ink that is guaranteed to read on a light bar, a dark bar and a
+    /// saturated wallpaper alike; the caption underneath is where the pressure goes.
+    static var stackNumberColor: NSColor { NSColor.labelColor }
+
+    /// The stack's small line at the calm tier: the menu bar's secondary ink — the rank a
+    /// caption occupies in any two-line label, and dynamic for a light or a dark bar.
+    static var stackCaptionInk: NSColor { NSColor.secondaryLabelColor }
+
+    /// The stack's small line: plain secondary ink while there is room, the tier's own hue at
+    /// amber and vermilion.
+    ///
+    /// The tint lives on the caption and not on the figure on purpose: the number is the thing
+    /// you are reading, and a hue across both lines is the all-orange title the bar already
+    /// learned to avoid. At the calm tier there is nothing to signal, so the line keeps the
+    /// neutral secondary ink it has in every other respect.
+    static func stackCaptionColor(for tier: GaugeTier) -> NSColor {
+        switch tier {
+        case .calm: stackCaptionInk
+        case .busy, .alert: tier.arcColor
+        }
+    }
 
     // MARK: Thresholds
 
@@ -316,6 +416,18 @@ enum MenuBarGauge {
         " " + barFigure(free: free)
     }
 
+    /// `41` — the big line of the `Stack` style: the free-space figure in whole gigabytes,
+    /// digits alone, because the unit is the line underneath. Floored, never rounded up, so
+    /// the menu bar cannot overstate the room left; a nearly-full disk reads `0`, which is the
+    /// truth at this resolution. The exact figure stays in the tooltip and the dropdown.
+    static func stackFigure(free: Int64) -> String {
+        ByteFormat.wholeGigabytes(free)
+    }
+
+    /// `GB free` — the small line of the `Stack` style: the unit and the direction, the same
+    /// words whatever the figure above it says.
+    static let stackCaption = "GB free"
+
     /// The figures the glyph cannot carry: `91% used` beside `41.5 GB free`.
     static func numbers(free: Int64, total: Int64) -> String {
         "\(ByteFormat.string(free)) free · \(usedPercent(free: free, total: total))% used"
@@ -336,13 +448,13 @@ enum MenuBarGauge {
     /// item is only touched when the style, the tier or the rounded percent moves — which
     /// is what keeps a 60 s poll from flickering the glyph.
     ///
-    /// `Bar` also carries the free-space figure, so for that style the figure is part of the
-    /// signature: a poll that changes what the title says is a meaningful change. It is the
-    /// figure the title actually prints — whole gigabytes — so a poll that moves the needle
-    /// inside one gigabyte leaves the item alone.
+    /// `Bar` and `Stack` also carry the free-space figure, so for those styles the figure is
+    /// part of the signature: a poll that changes what the title says is a meaningful change.
+    /// It is the figure the title actually prints — whole gigabytes — so a poll that moves the
+    /// needle inside one gigabyte leaves the item alone.
     static func signature(style: MenuBarStyle, tier: GaugeTier, percent: Int, freeText: String = "") -> String {
         var parts = [style.rawValue, tier.label, String(percent)]
-        if style == .bar { parts.append(freeText) }
+        if style == .bar || style == .stack { parts.append(freeText) }
         return parts.joined(separator: "-")
     }
 
@@ -389,6 +501,38 @@ enum MenuBarGauge {
         barWidth + NSAttributedString(string: barText(free: free), attributes: [
             .font: menuFont,
         ]).size().width
+    }
+
+    /// The `Stack` title: both lines in one image, so the status item draws the pair as a
+    /// unit and the two lines can never drift apart. Not a template image — the caption's tier
+    /// tint is half the message, and a template would flatten it to the label colour.
+    ///
+    /// The handler runs each time the item draws, inside the button's appearance, which is
+    /// what lets the label and secondary inks follow a light or dark menu bar.
+    static func stackImage(free: Int64, tier: GaugeTier) -> NSImage {
+        let image = NSImage(
+            size: NSSize(width: stackWidth(free: free), height: stackHeight),
+            flipped: false
+        ) { bounds in
+            drawStack(in: bounds, free: free, tier: tier)
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "\(stackFigure(free: free)) gigabytes free (\(tier.label))"
+        return image
+    }
+
+    /// How wide the whole `Stack` title is, in points — the image is the whole title, since
+    /// the style draws no text beside it. The status item adds its own padding on top.
+    static func stackTitleWidth(free: Int64) -> CGFloat {
+        stackWidth(free: free)
+    }
+
+    /// One line of the stack, as Core Text draws it: the face, the ink, the letterspacing.
+    static func stackLine(_ text: String, font: NSFont, color: NSColor, tracking: CGFloat = 0) -> CTLine {
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if tracking > 0 { attributes[.kern] = tracking }
+        return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
     }
 
     /// Monospaced menu-bar title in a tier colour, for the `Percent` style.
@@ -471,5 +615,29 @@ enum MenuBarGauge {
         track.lineWidth = barLineWidth
         barTrackColor.setStroke()
         track.stroke()
+    }
+
+    /// The stack: the figure over its unit, both centred on the box's middle and both placed by
+    /// baseline. The figure goes first and the caption second, but neither can overlap the
+    /// other — the gap between them is part of the box's height, not an afterthought.
+    private static func drawStack(in bounds: NSRect, free: Int64, tier: GaugeTier) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        drawStackLine(
+            stackLine(stackFigure(free: free), font: stackBigFont, color: stackNumberColor),
+            in: bounds, baseline: stackBigBaseline(in: bounds), ctx: ctx
+        )
+        drawStackLine(
+            stackLine(stackCaption, font: stackSmallFont, color: stackCaptionColor(for: tier), tracking: stackTracking),
+            in: bounds, baseline: stackSmallBaseline(in: bounds), ctx: ctx
+        )
+    }
+
+    /// Draws one line centred in the box, on the baseline it is given. `CTLineDraw` puts the
+    /// baseline exactly where it is told and the advance it reports is the one `stackWidth`
+    /// sized the box with, so the figure keeps its column and its centre as the digits change.
+    private static func drawStackLine(_ line: CTLine, in bounds: NSRect, baseline: CGFloat, ctx: CGContext) {
+        let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        ctx.textPosition = NSPoint(x: bounds.midX - advance / 2, y: baseline)
+        CTLineDraw(line, ctx)
     }
 }

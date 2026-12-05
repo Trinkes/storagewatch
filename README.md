@@ -4,11 +4,12 @@ Native macOS menu-bar app that watches free disk space and helps you reclaim it.
 Swift 6.3 / SwiftUI + AppKit, Apple Silicon, macOS 26. **No external dependencies** —
 stdlib and system frameworks only, built with SwiftPM.
 
-The menu-bar item is a **fill bar plus the free-space figure** — the classic RAM monitor:
-a slim 18 × 6 pt track that fills from the left as the volume fills up, beside `41 GB` in the
-menu bar's own ink. Only the fill is tinted by pressure. A `Disk` style squeezes the same two
-channels into a 16 pt drive silhouette that fills from the bottom, with no digits at all.
-Clicking either opens the main window with
+The menu-bar item is a **stacked free-space figure** — the number you are out to read, drawn
+big, over `GB free` drawn small. The figure is always the menu bar's own label colour, so it
+reads on a light bar, a dark bar or a blue wallpaper; only the small line takes the pressure
+colour, and only at amber and vermilion. A `Bar` style puts the same figure beside a slim
+18 × 6 pt fill bar, and a `Disk` style squeezes the two channels into a 16 pt drive silhouette
+that fills from the bottom, with no digits at all. Clicking any of them opens the main window with
 six tabs: **Clean · Caches · Worktrees · Explorer · History · Settings**.
 
 The interface follows the **Terminal Ledger** theme in [`DESIGN.md`](DESIGN.md): warm
@@ -19,7 +20,7 @@ and alignment, never custom-drawn widgets.
 
 ```
 swift build -c release      # build
-swift test                  # 142 tests, all hermetic (temp dirs + fake mode)
+swift test                  # 150 tests, all hermetic (temp dirs + fake mode)
 ./build-app.sh              # -> dist/StorageWatch.app
 ./make-dmg.sh               # -> dist/StorageWatch-<version>.dmg
 ```
@@ -52,14 +53,20 @@ safe each one is to remove, and reclaims them in one action.
 
 ## The menu-bar item
 
-The default style is the classic RAM monitor: a slim 18 × 6 pt fill bar next to the
-free-space figure — three channels, one glance:
+The default style is the stack: the free-space figure in whole gigabytes drawn big over the
+unit it belongs to, drawn small — three channels, one glance:
 
 | Channel | Encoding |
 | --- | --- |
-| **Bar** | a hairline track that is the whole volume, filled left → right with used capacity (0 % is an empty track, 100 % a full one, and any non-zero share shows at least a 1.5 pt nub, so a nearly-idle disk is never mistaken for an empty one) |
-| **Digits** | the free-space figure in whole gigabytes — `41 GB` — in the monospaced menu font, which is what a bar on its own cannot say. The figure is floored, never rounded up, so the bar never promises room it has not got |
-| **Colour** | the pressure tier: **ink** under 75 % used · **amber** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse. **Only the fill carries it**: the track stays neutral ink and the digits stay the menu bar's own label colour, so the title reads on a light bar, a dark bar or a blue wallpaper |
+| **Figure** | the free space in whole gigabytes — `41` — in 12 pt monospaced bold, in the menu bar's own label colour at every tier. The figure is floored, never rounded up, so the item never promises room it has not got |
+| **Caption** | `GB free` in 7 pt letterspaced mono under it, the two lines centred on each other inside one 38 × 20 pt image, so they cannot drift and the item keeps one steady width |
+| **Colour** | the pressure tier: **ink** under 75 % used · **amber** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse. **Only the caption carries it** (plain secondary ink at the ink tier): the figure stays label ink, so the title reads on a light bar, a dark bar or a blue wallpaper |
+
+**Bar** is the classic RAM monitor: a slim 18 × 6 pt hairline track that is the whole volume,
+filled left → right with used capacity (0 % is an empty track, 100 % a full one, and any
+non-zero share shows at least a 1.5 pt nub, so a nearly-idle disk is never mistaken for an
+empty one), beside `41 GB`. Only its fill carries the tier's hue — the track stays neutral ink
+and the digits stay label ink.
 
 **Disk** is the same two channels squeezed into a glyph and nothing else: a 16 pt drive
 silhouette (15 × 11 pt) that is the whole volume, filled from the bottom like a fuel tank
@@ -69,9 +76,9 @@ still reads as a disk — and under pressure the outline takes the tier's hue to
 whole glyph shifts.
 
 Amber is the one deliberate exception to the theme's single-accent rule, and it exists only
-in the menu bar, only inside the fill: at these sizes there is no weight or opacity to carry
-a second signal, and the bar sits on a wallpaper rather than the ledger's paper. Inside the
-window the rule is unchanged — vermilion is still the only colour.
+in the menu bar, only on the small line or inside the fill: at these sizes there is no weight
+or opacity to carry a second signal, and the item sits on a wallpaper rather than the ledger's
+paper. Inside the window the rule is unchanged — vermilion is still the only colour.
 
 Because the glyph styles cannot carry digits, the exact numbers live where a glyph can point:
 
@@ -79,23 +86,28 @@ Because the glyph styles cannot carry digits, the exact numbers live where a gly
 - **First line of the menu** — `39.5 GB free of 460.0 GB · 92% used`, above the purgeable
   and snapshot line.
 
-The fill and the colour are recomputed on every poll (60 s, Settings → Poll interval), but
-the status item is only touched when something the eye can see actually changes — the style,
-the tier, the rounded percentage, and for the bar the whole-gigabyte figure it prints. A poll
-that moves the needle inside one gigabyte leaves the item alone, so it never flickers.
+The stack and the bar print a floored whole-gigabyte figure, so they lose nothing the tooltip
+does not keep, and clicking either one behaves exactly as it always has: the menu opens.
 
-**Settings → Menu bar** switches the item between four styles:
+The fill, the colour and the figure are recomputed on every poll (60 s, Settings → Poll
+interval), but the status item is only touched when something the eye can see actually changes
+— the style, the tier, the rounded percentage, and for the two styles that print a figure, that
+figure. A poll that moves the needle inside one gigabyte leaves the item alone, so it never
+flickers.
+
+**Settings → Menu bar** switches the item between five styles:
 
 | Style | Shows |
 | --- | --- |
-| **Bar** (default) | the fill bar plus `41 GB` |
+| **Stack** (default) | `41` over `GB free` — the figure big, the unit small, the caption tinted by pressure |
+| **Bar** | the fill bar plus `41 GB` |
 | **Disk** | the 16 pt cylinder above — fill = used capacity, colour = pressure, no digits |
 | **Text** | `39.5 GB free` in monospaced text — what the app shipped with |
 | **Percent** | `92%`, in the same tier colours |
 
 The choice is persisted in the app's settings JSON (`menuBarStyle`), so a style you picked
 survives the change of default; only a file with no `menuBarStyle` key at all — one written
-before the gauge existed — falls through to the bar, and one written by the ring-gauge builds
+before the gauge existed — falls through to the stack, and one written by the ring-gauge builds
 (`"ring"`) still selects the cylinder.
 
 ## What it scans
@@ -448,14 +460,14 @@ Sources/StorageWatch/
     Ledger.swift                  Terminal Ledger tokens (paper/ink/vermilion, fonts,
                                   dot leaders, ledger rows, stamps) — see DESIGN.md
     MenuBarGauge.swift            the menu-bar gauge: tier decision, fill mapping for the bar
-                                  and the cylinder, drawn glyphs, title, tooltip and dropdown
-                                  strings
+                                  and the cylinder, the stack's layout, drawn glyphs, title,
+                                  tooltip and dropdown strings
     AccessControls.swift          `Grant…` and `Enable` row controls
     ReclaimPanel.swift            live Reclaim Progress panel (queue, output, cancel)
     HistoryTab.swift              read-only run log + the free-space trend line: header, disclosing
                                   ledger rows, log footer
     Screenshot.swift              offscreen renderer behind --screenshot (both appearances)
-Tests/StorageWatchTests/          142 tests
+Tests/StorageWatchTests/          150 tests
 ```
 
 The GUI and `--dump-json` call the same services, so the headless output is a faithful
@@ -513,9 +525,20 @@ view of what the window shows.
   3 tiers × 2 appearances written to `.build/gauge-check/` and asserted pixel by pixel
   (every step distinct, 50 % measured as half the tank, the slot still reading at 100 %,
   nothing clipped at the box edge),
-  and the `menuBarStyle` settings key round-tripping, defaulting to the bar, decoding the
+  and the `menuBarStyle` settings key round-tripping, defaulting to the stack, decoding the
   ring builds' `"ring"` and tolerating a blob written before it existed — while a style a
-  user did pick always beats the default. The `Bar` style is checked the same way: its slim
+  user did pick always beats the default. The `Stack` style is checked the same way: its
+  figure (whole gigabytes, digits alone, floored, never stepping off the gigabyte ladder the
+  caption names), the caption itself, the tint rule that keeps the figure on label ink and
+  moves only the caption to the tier's hue at amber and vermilion, its geometry (20 pt box
+  inside the 22 pt bar, both baselines placed by the box alone, the whole title landing at
+  34–40 pt — under two thirds of the bar's width), the non-template image that says the figure
+  out loud for VoiceOver, the redraw gate also moving with the figure it prints, and a third
+  contact sheet — 3 tiers × the figures 0/5/41/128/512 GB on light, dark and mid-blue strips,
+  one PNG per cell per surface plus a sheet per appearance in `.build/stack-check/` — asserted
+  pixel by pixel (the 7 pt caption carrying real ink of the promised hue, the block clear of
+  every edge of its box, the figure's ink on the same rows for every value, and no tier hue
+  above the figure's baseline). The `Bar` style is checked the same way: its slim
   18 × 6 geometry (hairline inset from the box, fill inset to the hairline's centreline, nub
   fitting the band), its left-to-right fill mapping sharing the cylinder's fraction function
   and its 1.5 pt minimum, the whole title's width math (glyph + `41 GB` landing at 55–60 pt,

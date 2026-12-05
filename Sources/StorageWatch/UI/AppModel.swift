@@ -155,6 +155,17 @@ final class AppModel {
         MenuBarGauge.barTitle(free: disk.freeBytes)
     }
 
+    /// The free-space figure the current style prints, or nothing for the styles that print
+    /// none. This is what the redraw gate watches, so a style's gate moves with exactly the
+    /// text that style puts on screen.
+    var menuBarFreeText: String {
+        switch settings.menuBarStyle {
+        case .stack: MenuBarGauge.stackFigure(free: disk.freeBytes)
+        case .bar: MenuBarGauge.barFigure(free: disk.freeBytes)
+        case .disk, .text, .percent: ""
+        }
+    }
+
     /// Hover text with the exact figures, in every style.
     var menuBarTooltip: String {
         MenuBarGauge.tooltip(free: disk.freeBytes, total: disk.totalBytes)
@@ -174,7 +185,7 @@ final class AppModel {
             style: settings.menuBarStyle,
             tier: menuBarTier,
             percent: MenuBarGauge.usedPercent(free: disk.freeBytes, total: disk.totalBytes),
-            freeText: MenuBarGauge.barFigure(free: disk.freeBytes)
+            freeText: menuBarFreeText
         )
     }
 
