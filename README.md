@@ -8,7 +8,7 @@ The menu-bar item is a **compact free-space figure** — `41 GB`, one line of th
 text at the menu bar's own size and colour, so it reads on a light bar, a dark bar or a blue
 wallpaper alike. It stays neutral while there is room and while the disk is only filling up, and
 the whole line turns vermilion at the alert tier. A `Stack` style draws the same figure big over
-`GB free` drawn small, a `Bar` style puts it beside a slim 18 × 6 pt fill bar, and a `Disk`
+`GB free` drawn small, using the bar's whole height, a `Bar` style puts it beside a slim 18 × 6 pt fill bar, and a `Disk`
 style squeezes the two channels into a 16 pt drive silhouette that fills from the bottom, with
 no digits at all. Clicking any of them opens the main window with
 six tabs: **Clean · Caches · Worktrees · Explorer · History · Settings**.
@@ -21,7 +21,7 @@ and alignment, never custom-drawn widgets.
 
 ```
 swift build -c release      # build
-swift test                  # 155 tests, all hermetic (temp dirs + fake mode)
+swift test                  # 157 tests, all hermetic (temp dirs + fake mode)
 ./build-app.sh              # -> dist/StorageWatch.app
 ./make-dmg.sh               # -> dist/StorageWatch-<version>.dmg
 ```
@@ -64,10 +64,12 @@ attached, as one line of the menu bar's own text — two channels, one glance:
 | **Colour** | the pressure tier, said once and across the whole line: **neutral label ink** under 75 % used **and** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse. Amber is deliberately not an answer here: a hue across a whole line of text is the orange-on-blue title this style exists to avoid |
 
 **Stack** is the two-line version of the same figure: `41` drawn big over `GB free` drawn small,
-in 12 pt bold over 7 pt letterspaced mono, centred on each other inside one 38 × 20 pt image so
-they cannot drift and the item keeps one steady width. The figure stays label ink at every tier
-and only the caption takes the pressure hue — plain secondary ink at the ink tier, amber or
-vermilion under pressure.
+in 13 pt bold over 9 pt letterspaced mono, centred on each other inside one 44 × 22 pt image so
+they cannot drift and the item keeps one steady width. The box is the menu bar's whole height:
+the number is top-aligned a point below its ceiling and the caption bottom-aligned a point above
+its floor, so neither line is left floating in unused space. The figure stays label ink at every
+tier, and only the caption carries pressure — plain secondary ink at the ink tier **and** at the
+amber tier, the brighter dark-variant vermilion at alert, in either appearance.
 
 **Bar** is the classic RAM monitor: a slim 18 × 6 pt hairline track that is the whole volume,
 filled left → right with used capacity (0 % is an empty track, 100 % a full one, and any
@@ -83,11 +85,11 @@ still reads as a disk — and under pressure the outline takes the tier's hue to
 whole glyph shifts.
 
 Amber is the one deliberate exception to the theme's single-accent rule, and it exists only
-in the menu bar, only on the small line or inside the fill: at these sizes there is no weight
+in the menu bar, only inside the glyphs: at these sizes there is no weight
 or opacity to carry a second signal, and the item sits on a wallpaper rather than the ledger's
 paper. Inside the window the rule is unchanged — vermilion is still the only colour. The
-default style takes no part in the exception at all: its text is neutral until the alert tier
-puts vermilion across the whole line.
+text styles take no part in the exception at all: the default compact line and the stack's
+caption are both neutral until the alert tier puts vermilion on them.
 
 Because the glyph styles cannot carry digits, the exact numbers live where a glyph can point:
 
@@ -110,7 +112,7 @@ flickers.
 | Style | Shows |
 | --- | --- |
 | **Compact** (default) | `41 GB` — the figure and its unit as one line of the menu bar's own text, neutral until the alert tier turns the whole line vermilion |
-| **Stack** | `41` over `GB free` — the figure big, the unit small, the caption tinted by pressure |
+| **Stack** | `41` over `GB free` — the figure big, the unit small, both filling the bar's height; the caption neutral until alert turns it vermilion |
 | **Bar** | the fill bar plus `41 GB` |
 | **Disk** | the 16 pt cylinder above — fill = used capacity, colour = pressure, no digits |
 | **Text** | `39.5 GB free` in monospaced text — what the app shipped with |
@@ -478,7 +480,7 @@ Sources/StorageWatch/
     HistoryTab.swift              read-only run log + the free-space trend line: header, disclosing
                                   ledger rows, log footer
     Screenshot.swift              offscreen renderer behind --screenshot (both appearances)
-Tests/StorageWatchTests/          155 tests
+Tests/StorageWatchTests/          157 tests
 ```
 
 The GUI and `--dump-json` call the same services, so the headless output is a faithful
@@ -486,7 +488,7 @@ view of what the window shows.
 
 ## Tests
 
-`swift test` — 155 tests, ~3 s, all hermetic:
+`swift test` — 157 tests, ~3 s, all hermetic:
 
 - **WorktreeServiceTests** — real throwaway repositories in `FileManager.temporaryDirectory`
   (with `HOME` sandboxed and `GIT_CONFIG_NOSYSTEM=1`): merged→SAFE, dirty→REVIEW,
@@ -551,16 +553,23 @@ view of what the window shows.
   pixel of amber or of the wrong hue appears at any tier, and nothing is clipped by the bar's
   thickness. The `Stack` style is checked the same way: its
   figure (whole gigabytes, digits alone, floored, never stepping off the gigabyte ladder the
-  caption names), the caption itself, the tint rule that keeps the figure on label ink and
-  moves only the caption to the tier's hue at amber and vermilion, its geometry (20 pt box
-  inside the 22 pt bar, both baselines placed by the box alone, the whole title landing at
-  34–40 pt — under two thirds of the bar's width), the non-template image that says the figure
-  out loud for VoiceOver, the redraw gate also moving with the figure it prints, and a third
-  contact sheet — 3 tiers × the figures 0/5/41/128/512 GB on light, dark and mid-blue strips,
-  one PNG per cell per surface plus a sheet per appearance in `.build/stack-check/` — asserted
-  pixel by pixel (the 7 pt caption carrying real ink of the promised hue, the block clear of
+  caption names), the caption itself, the tint rule that keeps the figure on label ink and the
+  caption neutral straight through the amber tier — only alert tints it, and with the brighter
+  dark-variant vermilion in either appearance — its geometry (the bar's whole 22 pt box, the
+  figure top-aligned and the caption bottom-aligned a point in from their edges, both baselines
+  placed by the box alone, the whole title landing at ~44 pt with the 512 GB case inside 46),
+  the non-template image that says the figure
+  out loud for VoiceOver, the redraw gate also moving with the figure it prints, and two
+  contact sheets — 3 tiers × the figures 0/5/41/128/512 GB on light, dark and mid-blue strips,
+  one PNG per cell per surface plus a sheet per appearance in `.build/stack-check/`, drawn at 4×
+  so the layout can be read (the 9 pt caption carrying real ink of the promised hue, the block clear of
   every edge of its box, the figure's ink on the same rows for every value, and no tier hue
-  above the figure's baseline). The `Bar` style is checked the same way: its slim
+  above the figure's baseline) — and the same grid again in `.build/stack2-check/` at the menu
+  bar's **real scale (1 px per point, no upscaling)**, because the claim being checked there is
+  that the caption reads at the size the bar actually gives a title: real ink of the promised hue
+  landed, no pixel of amber appears at any tier, the vermilion sits on the caption and nowhere
+  above the figure's baseline, and the block stays clear of the bar's ceiling and floor at every
+  value. The `Bar` style is checked the same way: its slim
   18 × 6 geometry (hairline inset from the box, fill inset to the hairline's centreline, nub
   fitting the band), its left-to-right fill mapping sharing the cylinder's fraction function
   and its 1.5 pt minimum, the whole title's width math (glyph + `41 GB` landing at 55–60 pt,

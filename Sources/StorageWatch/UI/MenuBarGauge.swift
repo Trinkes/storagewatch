@@ -15,8 +15,9 @@ import Foundation
 // no smaller type on the message, because the legible thing in a real menu bar is a
 // normal-sized line of text; the only hue it ever takes is vermilion, and only at the alert
 // tier. The next style down, `Stack`, is the two-line version of the same figure: the number
-// drawn big and the unit it belongs to — `GB free` — drawn small underneath, with the pressure
-// on the small line. The `Bar` style is the classic RAM monitor: a slim 18 × 6 pt track filled
+// drawn big and the unit it belongs to — `GB free` — drawn small underneath, both lines using
+// the bar's whole height, and with the alert on the small line and nowhere else. The `Bar`
+// style is the classic RAM monitor: a slim 18 × 6 pt track filled
 // from the left with the used share, next to the free-space figure in whole gigabytes
 // (` 41 GB`). The cylinder that replaced the ring — a 16 pt hard-drive silhouette that fills
 // from the bottom like a fuel tank — is still there as the `Disk` style. Where a glyph carries
@@ -33,9 +34,10 @@ enum GaugeTier: Sendable, Equatable {
     /// Running out.
     case alert
 
-    /// The fill colour — and the outline colour of the cylinder, and the caption colour of the
-    /// stack, at the two pressure tiers. The `Compact` style ignores it for amber: a whole line
-    /// of tinted text is what that style exists to avoid, so it takes only the alert hue.
+    /// The fill colour — and the outline colour of the cylinder — at the two pressure tiers. The
+    /// `Compact` style ignores it for amber: a whole line of tinted text is what that style
+    /// exists to avoid, so it takes only the alert hue — and the `Stack` style ignores it for
+    /// amber for the same reason (see `stackCaptionColor`).
     ///
     /// Amber is a deliberate menu-bar-only exception to the theme's one-accent rule
     /// (DESIGN.md): the glyph has no weight or opacity to fall back on at 16 pt, so the
@@ -209,25 +211,43 @@ enum MenuBarGauge {
     // MARK: Stack geometry
     //
     // The `Stack` style is two lines inside one image: the free-space figure in whole
-    // gigabytes drawn big, and the unit it belongs to drawn small underneath. The box is
-    // 20 pt tall — a point of air inside the ~22 pt status bar, so the system never scales
-    // the pair down — and as wide as the wider of the two lines needs, which at these sizes
-    // is always the caption. Both lines are placed by baseline and centred on each other, so
-    // the figure never shifts its baseline when the digit count changes: `5`, `41` and `512`
-    // sit on the same line, and the item keeps one steady width between polls.
+    // gigabytes drawn big, and the unit it belongs to drawn small underneath. The box is the
+    // status bar's whole thickness — 22 pt — and each line is pinned to one edge of it with a
+    // point of air, so the pair spends every point of room the bar gives a title instead of
+    // floating in the middle of it; nothing is left for the system to scale down. It is as wide
+    // as the wider of the two lines needs, which at these sizes is always the caption. Both
+    // lines are placed by baseline and centred on each other, so the figure never shifts its
+    // baseline when the digit count changes: `5`, `41` and `512` sit on the same line, and the
+    // item keeps one steady width between polls.
 
-    /// Height of the stack box, in points — inside the status bar's own thickness.
-    static let stackHeight: CGFloat = 20
-    /// The status bar's thickness, the ceiling the box has to stay under.
+    /// The status bar's thickness, in points — the room the box has, and the ceiling the system
+    /// would scale anything taller down from.
     static let stackBarThickness: CGFloat = 22
+    /// Height of the stack box, in points: the whole bar. The 20 pt box left a point of the
+    /// bar's height unused on the top and the bottom alike, and the only place that point could
+    /// go was the type — which is what the caption needed.
+    static let stackHeight: CGFloat = stackBarThickness
     /// Point size of the big line: the free-space figure.
-    static let stackBigSize: CGFloat = 12
-    /// Point size of the small line: the unit the figure is counted in.
-    static let stackSmallSize: CGFloat = 7
-    /// Letterspacing on the small line, in points. At 7 pt the words run together without it.
-    static let stackTracking: CGFloat = 0.8
+    static let stackBigSize: CGFloat = 13
+    /// Point size of the small line: the unit the figure is counted in. Seven points was a
+    /// shape to be guessed at, not a word to be read; nine is the size a caption has to be to
+    /// say `GB free` out loud at a glance.
+    static let stackSmallSize: CGFloat = 9
+    /// Letterspacing on the small line, in points. Halved from the 7 pt design: at 9 pt the
+    /// glyphs already stand apart on their own, and every point of tracking is a point of width
+    /// the item has to pay for.
+    static let stackTracking: CGFloat = 0.4
+    /// Air held between the ink and the edge of the box — a point above the figure's cap and a
+    /// point below the caption's baseline, so the pair fills the bar without any of it running
+    /// into an edge.
+    static let stackInset: CGFloat = 1
     /// Air between the two lines of ink: the big baseline down to the top of the small caps.
-    static let stackGap: CGFloat = 2.5
+    /// Derived rather than designed: the box is the bar's whole thickness and both lines are
+    /// pinned to an edge of it, so what is left between them is the gap — and it is wide enough
+    /// that the two never run together.
+    static var stackGap: CGFloat {
+        stackHeight - stackInset * 2 - stackBigFont.capHeight - stackSmallFont.capHeight
+    }
     /// Air held at each side of the box, so neither line is flush with its edge.
     static let stackAir: CGFloat = 1
 
@@ -243,20 +263,23 @@ enum MenuBarGauge {
 
     /// The height of the ink: the big line's cap height, the gap, the small line's cap height.
     /// Both lines are counted up from their baseline — digits and caps have no descenders — so
-    /// this is the whole vertical story of the glyph, and it is what the box centres.
+    /// this is the whole vertical story of the glyph, and it is the box less the two insets.
     static var stackBlockHeight: CGFloat {
         stackBigFont.capHeight + stackGap + stackSmallFont.capHeight
     }
 
-    /// The baseline of the big line, in the box's own bottom-up coordinates.
+    /// The baseline of the big line, in the box's own bottom-up coordinates: the ceiling of the
+    /// box, an inset down, the figure's cap height above that — so the number is top-aligned to
+    /// the bar rather than centred in whatever is left over.
     static func stackBigBaseline(in bounds: NSRect) -> CGFloat {
-        bounds.midY - stackBlockHeight / 2 + stackSmallFont.capHeight + stackGap
+        bounds.maxY - stackInset - stackBigFont.capHeight
     }
 
-    /// The baseline of the small line — its ink sits above it and stops there, so this is also
-    /// the floor of the drawn block.
+    /// The baseline of the small line — its ink sits above it and stops there, an inset off the
+    /// floor of the box, so the caption is bottom-aligned the way the figure is top-aligned and
+    /// the gap between them is the room the box has left.
     static func stackSmallBaseline(in bounds: NSRect) -> CGFloat {
-        bounds.midY - stackBlockHeight / 2
+        bounds.minY + stackInset
     }
 
     /// The advance Core Text gives one line of the stack — the same measurement the drawing
@@ -337,21 +360,30 @@ enum MenuBarGauge {
     /// saturated wallpaper alike; the caption underneath is where the pressure goes.
     static var stackNumberColor: NSColor { NSColor.labelColor }
 
-    /// The stack's small line at the calm tier: the menu bar's secondary ink — the rank a
-    /// caption occupies in any two-line label, and dynamic for a light or a dark bar.
+    /// The stack's small line whenever there is nothing to signal: the menu bar's secondary ink —
+    /// the rank a caption occupies in any two-line label, and dynamic for a light or a dark bar.
     static var stackCaptionInk: NSColor { NSColor.secondaryLabelColor }
 
-    /// The stack's small line: plain secondary ink while there is room, the tier's own hue at
-    /// amber and vermilion.
+    /// The stack's small line at the alert tier: the brighter vermilion — the dark appearance's
+    /// lift of the theme's accent (#D9663F) — used in *both* appearances on purpose. The caption
+    /// is a 9 pt line under a full-size figure, and the darker #B3401F goes muddy on a saturated
+    /// wallpaper; the lifted hue is the one that keeps the style's only signal readable on a
+    /// light bar, a dark bar and a blue one alike.
+    static let stackCaptionAlert = NSColor(ledgerHex: 0xD9663F)
+
+    /// The stack's small line: the neutral secondary ink at the ink and amber tiers, vermilion
+    /// only at alert.
     ///
     /// The tint lives on the caption and not on the figure on purpose: the number is the thing
     /// you are reading, and a hue across both lines is the all-orange title the bar already
-    /// learned to avoid. At the calm tier there is nothing to signal, so the line keeps the
-    /// neutral secondary ink it has in every other respect.
+    /// learned to avoid. Amber is left out for the same reason the `Compact` style leaves it
+    /// out — a small ochre line on a coloured bar is neither legible nor urgent, and the middle
+    /// tier is a warning rather than an emergency. So the caption says one of two things: the
+    /// unit it names, in neutral ink, or vermilion.
     static func stackCaptionColor(for tier: GaugeTier) -> NSColor {
         switch tier {
-        case .calm: stackCaptionInk
-        case .busy, .alert: tier.arcColor
+        case .calm, .busy: stackCaptionInk
+        case .alert: stackCaptionAlert
         }
     }
 

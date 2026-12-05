@@ -1533,7 +1533,7 @@ struct MenuBarGaugeTests {
             == "41.5 GB free of 460.0 GB · 91% used")
     }
 
-    @Test("only the caption takes the tier: the figure is label ink always, calm keeps plain secondary")
+    @Test("only the caption takes the tier: the figure is label ink always, and only alert tints")
     @MainActor
     func stackTierTintRule() {
         // The big line has no tier argument at all — there is no path from the pressure to it,
@@ -1551,41 +1551,73 @@ struct MenuBarGaugeTests {
                 #expect(srgb(MenuBarGauge.stackCaptionInk, in: name) != srgb(tier.arcColor, in: name))
             }
         }
-        // Under pressure the caption takes the tier's own colour: amber, then vermilion.
-        #expect(srgb(MenuBarGauge.stackCaptionColor(for: .busy), in: .aqua) == srgb(MenuBarGauge.amberNS, in: .aqua))
-        #expect(srgb(MenuBarGauge.stackCaptionColor(for: .busy), in: .darkAqua) == srgb(MenuBarGauge.amberNS, in: .darkAqua))
-        #expect(srgb(MenuBarGauge.stackCaptionColor(for: .alert), in: .aqua) == srgb(Ledger.accentNS, in: .aqua))
-        #expect(srgb(MenuBarGauge.stackCaptionColor(for: .alert), in: .darkAqua) == srgb(Ledger.accentNS, in: .darkAqua))
-        // The two hot tiers are two different answers, so the caption says which one it is.
-        #expect(MenuBarGauge.stackCaptionColor(for: .busy) != MenuBarGauge.stackCaptionColor(for: .alert))
-        // And the caption is the same token the glyph uses: one palette, one decision.
-        for tier in [GaugeTier.busy, .alert] {
-            #expect(MenuBarGauge.stackCaptionColor(for: tier) == tier.arcColor)
+        // Amber no longer tints. The middle tier answers with exactly the calm tier's ink, in
+        // both appearances: a 9 pt line of ochre is neither legible nor urgent, and the caption
+        // is the style's only hue channel, so it is saved for the one tier that means it.
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            #expect(srgb(MenuBarGauge.stackCaptionColor(for: .busy), in: name)
+                == srgb(MenuBarGauge.stackCaptionInk, in: name))
+            #expect(srgb(MenuBarGauge.stackCaptionColor(for: .busy), in: name)
+                != srgb(MenuBarGauge.amberNS, in: name))
+            #expect(srgb(MenuBarGauge.stackCaptionColor(for: .busy), in: name)
+                != srgb(GaugeTier.busy.arcColor, in: name))
         }
+        // The rule is in the function's signature, not in a branch a caller can skip: the two
+        // neutral tiers are the same answer, and only alert differs.
+        #expect(MenuBarGauge.stackCaptionColor(for: .calm) == MenuBarGauge.stackCaptionColor(for: .busy))
+        #expect(MenuBarGauge.stackCaptionColor(for: .busy) != MenuBarGauge.stackCaptionColor(for: .alert))
+        // At alert the caption takes vermilion — the brighter dark-variant hue, in both
+        // appearances, so it holds contrast on a coloured menu bar instead of going muddy there.
+        #expect(srgb(MenuBarGauge.stackCaptionColor(for: .alert), in: .aqua)
+            == srgb(MenuBarGauge.stackCaptionAlert, in: .aqua))
+        #expect(srgb(MenuBarGauge.stackCaptionColor(for: .alert), in: .darkAqua)
+            == srgb(MenuBarGauge.stackCaptionAlert, in: .darkAqua))
+        // That hue is a fixed one: the same pixels in a light bar and a dark bar, and the lifted
+        // step of the theme's accent rather than the light-mode #B3401F the window uses.
+        #expect(srgb(MenuBarGauge.stackCaptionAlert, in: .aqua)
+            == srgb(MenuBarGauge.stackCaptionAlert, in: .darkAqua))
+        #expect(srgb(MenuBarGauge.stackCaptionAlert, in: .aqua)
+            == srgb(NSColor(ledgerHex: 0xD9663F), in: .aqua))
+        #expect(srgb(MenuBarGauge.stackCaptionAlert, in: .aqua) != srgb(Ledger.accentNS, in: .aqua))
+        #expect(srgb(MenuBarGauge.stackCaptionAlert, in: .darkAqua) == srgb(Ledger.accentNS, in: .darkAqua))
+        // It is opaque, so a wallpaper cannot show through the one pixel that matters.
+        #expect(MenuBarGauge.stackCaptionAlert.usingColorSpace(.sRGB)?.alphaComponent == 1)
     }
 
-    @Test("the stack box fits the status bar with air, and its width is the caption's")
+    @Test("the stack box spends the whole status bar, and its width is the caption's")
     @MainActor
     func stackGeometry() {
-        // 20 pt of box inside a ~22 pt bar: the pair is never scaled down by the system.
-        #expect(MenuBarGauge.stackHeight == 20)
+        // The bar's whole 22 pt of height: nothing left over for the system to scale down, and
+        // nothing left unused either — the pair is as tall as the room it is given.
         #expect(MenuBarGauge.stackBarThickness == 22)
-        #expect(MenuBarGauge.stackHeight < MenuBarGauge.stackBarThickness)
-        // The two lines: 12 pt bold over 7 pt, the small one letterspaced.
-        #expect(MenuBarGauge.stackBigSize == 12)
-        #expect(MenuBarGauge.stackSmallSize == 7)
+        #expect(MenuBarGauge.stackHeight == 22)
+        #expect(MenuBarGauge.stackHeight == MenuBarGauge.stackBarThickness)
+        // The two lines: 13 pt bold over 9 pt, the small one letterspaced but less than before.
+        #expect(MenuBarGauge.stackBigSize == 13)
+        #expect(MenuBarGauge.stackSmallSize == 9)
         #expect(MenuBarGauge.stackBigSize > MenuBarGauge.stackSmallSize)
         #expect(MenuBarGauge.stackTracking > 0)
-        #expect(MenuBarGauge.stackBigFont.pointSize == 12)
-        #expect(MenuBarGauge.stackSmallFont.pointSize == 7)
+        // The tracking was cut for the bigger caption: at 9 pt the glyphs stand apart already,
+        // and every point of it is a point of width the item pays for.
+        #expect(MenuBarGauge.stackTracking < 0.8)
+        #expect(MenuBarGauge.stackBigFont.pointSize == 13)
+        #expect(MenuBarGauge.stackSmallFont.pointSize == 9)
         // One mono family for both, so the figure and its unit read as a single label.
         #expect(MenuBarGauge.stackBigFont.familyName == MenuBarGauge.stackSmallFont.familyName)
-        // The block is the two lines of ink plus the gap between them, and it fits the box
-        // with air above and below — the vertical fit the sheet measures in pixels.
+        // The block is the two lines of ink plus the gap between them, and it is the box less
+        // the two insets — the vertical fit the sheet measures in pixels.
         let block = MenuBarGauge.stackBlockHeight
         #expect(abs(block
             - (MenuBarGauge.stackBigFont.capHeight + MenuBarGauge.stackGap + MenuBarGauge.stackSmallFont.capHeight)) < 0.001)
         #expect(block < MenuBarGauge.stackHeight)
+        #expect(MenuBarGauge.stackInset == 1)
+        #expect(abs(block - (MenuBarGauge.stackHeight - 2 * MenuBarGauge.stackInset)) < 0.001)
+        // The gap is what the two insets leave behind, and it is room enough to breathe: the
+        // lines never run together, and it is not an afterthought of the font's leading.
+        #expect(MenuBarGauge.stackGap > 2)
+        #expect(abs(MenuBarGauge.stackGap
+            - (MenuBarGauge.stackHeight - 2 * MenuBarGauge.stackInset
+                - MenuBarGauge.stackBigFont.capHeight - MenuBarGauge.stackSmallFont.capHeight)) < 0.001)
         let bounds = NSRect(x: 0, y: 0, width: MenuBarGauge.stackWidth(free: 41 * gb), height: MenuBarGauge.stackHeight)
         let big = MenuBarGauge.stackBigBaseline(in: bounds)
         let small = MenuBarGauge.stackSmallBaseline(in: bounds)
@@ -1593,19 +1625,21 @@ struct MenuBarGaugeTests {
         // block promises — not an accident of the font's internal leading.
         #expect(big > small)
         #expect(abs((big - small - MenuBarGauge.stackSmallFont.capHeight) - MenuBarGauge.stackGap) < 0.001)
-        // The ink is centred in the box: the same air above the figure's cap as below the
-        // caption's baseline, so the pair never rides high or sinks.
+        // Each line is pinned to its own edge of the bar: a point of air above the figure's cap
+        // and a point below the caption's baseline, so the pair spends the whole height without
+        // any of it touching an edge.
         let topAir = bounds.maxY - (big + MenuBarGauge.stackBigFont.capHeight)
         let bottomAir = small - bounds.minY
+        #expect(abs(topAir - MenuBarGauge.stackInset) < 0.001)
+        #expect(abs(bottomAir - MenuBarGauge.stackInset) < 0.001)
         #expect(abs(topAir - bottomAir) < 0.001)
-        #expect(topAir > 1)
-        // Width: the caption is the wider line at every figure the sheet prints, so the box
-        // is one steady width — the 34–40 pt the pass asked for, against the bar's ~58.
+        // Width: the caption is the wider line at every figure the sheet prints, so the box is
+        // one steady width — the ~40 pt the pass asked for, and the 512 GB case inside 46.
         for gigabytes in [0, 5, 41, 128, 512] {
             let free = Int64(gigabytes) * gb
             let width = MenuBarGauge.stackWidth(free: free)
-            #expect(width >= 34, "\(gigabytes) GB is too narrow at \(width) pt")
-            #expect(width <= 40, "\(gigabytes) GB is too wide at \(width) pt")
+            #expect(width >= 40, "\(gigabytes) GB is too narrow at \(width) pt")
+            #expect(width <= 46, "\(gigabytes) GB is too wide at \(width) pt")
             #expect(width == MenuBarGauge.stackWidth(free: 41 * gb), "\(gigabytes) GB must not resize the item")
             // Both lines fit the box with the air on each side still standing.
             let room = width - 2 * MenuBarGauge.stackAir
@@ -1842,7 +1876,7 @@ struct MenuBarGaugeTests {
             // The mid-blue strip: the wallpaper case, in the same columns. The figure is the
             // label colour composited onto the blue at every tier; only the caption moves hue.
             let head2 = grid1 - gridHeight - colLabel - gap - heading
-            drawLabel("on mid-blue (only the caption is tinted)", at: NSPoint(x: pad, y: head2 + 5), color: ink)
+            drawLabel("on mid-blue (only the caption is tinted, only at alert)", at: NSPoint(x: pad, y: head2 + 5), color: ink)
             let strip = NSRect(
                 x: pad,
                 y: head2 - gridHeight - 2 * stripPad,
@@ -1865,11 +1899,12 @@ struct MenuBarGaugeTests {
         return rep
     }
 
-    /// The visual check the feature pass asked for: 3 tiers × the figures 0, 5, 41, 128 and
-    /// 512 GB, on light, dark and mid-blue strips, written to `.build/stack-check/` as one PNG
-    /// per cell per surface plus a contact sheet per appearance, and asserted pixel by pixel so
-    /// "the 7 pt line is legible, the block fits, the figure never shifts its baseline, and the
-    /// tint stops at the caption" is a fact rather than an impression.
+    /// The visual check the first stack pass asked for, kept at 4× so the geometry reads: 3
+    /// tiers × the figures 0, 5, 41, 128 and 512 GB, on light, dark and mid-blue strips, written
+    /// to `.build/stack-check/` as one PNG per cell per surface plus a contact sheet per
+    /// appearance, and asserted pixel by pixel so
+    /// "the 9 pt line is legible, the block fits, the figure never shifts its baseline, and the
+    /// tint stops at the caption — and at the alert tier" is a fact rather than an impression.
     @Test("the stack contact sheet: caption legible, block fits, baseline steady, tint on the caption only")
     @MainActor
     func stackContactSheet() throws {
@@ -1918,7 +1953,7 @@ struct MenuBarGaugeTests {
                     let smallRows = stackInkRows(plate, low: 0, high: split, scale: scale)
                     #expect(!bigRows.isEmpty, "\(tier) at \(figure) GB has no figure in \(variant.name)")
                     #expect(!smallRows.isEmpty, "\(tier) at \(figure) GB has no caption in \(variant.name)")
-                    // The 7 pt line is a real line, not a smudge: it has ink of its own, and
+                    // The 9 pt line is a real line, not a smudge: it has ink of its own, and
                     // the gap under the figure stays clean.
                     #expect(stackPainted(plate) > 500, "\(tier) at \(figure) GB is too thin in \(variant.name)")
                     #expect(smallRows.first! - bigRows.last! >= 2,
@@ -1954,26 +1989,27 @@ struct MenuBarGaugeTests {
                         #expect(stackBandInk(rep, want: wantFigure, low: big, high: bounds.maxY, scale: scale) > 60,
                             "\(tier) on \(surface.key) in \(variant.name): the figure must be label ink")
                         // The caption is drawn, in the ink the rule promises: plain secondary at
-                        // the calm tier, the tier's own hue at amber and vermilion.
+                        // the calm and amber tiers, the brighter vermilion at alert.
                         #expect(stackBandInk(rep, want: wantCaption, low: small, high: big, scale: scale) > 60,
                             "\(tier) on \(surface.key) in \(variant.name): the caption must be \(tier.label) ink")
-                        if tier == .calm {
-                            // Nothing to signal, so no hue anywhere: neither hot tier appears
-                            // in the caption at the ink tier.
+                        if tier == .alert {
+                            // The one tier that tints: the hue is on the caption and not one
+                            // pixel of it above the figure's baseline.
+                            let hue = try #require(srgb(MenuBarGauge.stackCaptionAlert, in: variant.appearance))
+                            #expect(stackBandInk(rep, want: hue, low: big, high: bounds.maxY, scale: scale) == 0,
+                                "alert on \(surface.key) in \(variant.name): the figure must never take the tier colour")
+                            #expect(stackBandInk(rep, want: hue, low: small, high: big, scale: scale)
+                                > stackBandInk(rep, want: hue, low: big, high: bounds.maxY, scale: scale),
+                                "alert on \(surface.key) in \(variant.name): the caption carries the tier, not the figure")
+                        } else {
+                            // The two neutral tiers carry no hue at all: neither amber — which
+                            // used to tint this line and no longer does — nor vermilion appears
+                            // in the caption, on the bar or on a wallpaper.
                             for hot in [GaugeTier.busy, .alert] {
                                 let hue = try #require(srgb(hot.arcColor, in: variant.appearance))
                                 #expect(stackBandInk(rep, want: hue, low: small, high: big, scale: scale) == 0,
-                                    "calm on \(surface.key) in \(variant.name): the caption must stay secondary ink")
+                                    "\(tier) on \(surface.key) in \(variant.name): the caption must stay secondary ink")
                             }
-                        } else {
-                            // Under pressure the hue stops at the caption: not one pixel of it
-                            // above the figure's baseline.
-                            let hue = try #require(srgb(tier.arcColor, in: variant.appearance))
-                            #expect(stackBandInk(rep, want: hue, low: big, high: bounds.maxY, scale: scale) == 0,
-                                "\(tier) on \(surface.key) in \(variant.name): the figure must never take the tier colour")
-                            #expect(stackBandInk(rep, want: hue, low: small, high: big, scale: scale)
-                                > stackBandInk(rep, want: hue, low: big, high: bounds.maxY, scale: scale),
-                                "\(tier) on \(surface.key) in \(variant.name): the caption carries the tier, not the figure")
                         }
                     }
                 }
@@ -2005,6 +2041,363 @@ struct MenuBarGaugeTests {
 
         #expect(written.count == Self.sheetVariants.count
             * (Self.sheetTiers.count * Self.stackFrees.count * 2 + 1))
+        for url in written {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = try #require(attributes[.size] as? Int)
+            #expect(size > 0, "\(url.lastPathComponent) is empty")
+        }
+    }
+
+    // MARK: - Stack v2
+    //
+    // The second pass on the stack is a legibility pass, and legibility is a question about
+    // pixels at the size the menu bar actually gives a title — one pixel per point — so the
+    // sheet below is drawn at the bar's real scale, like the compact sheet, and its colour
+    // assertions are directional: at 1 px per pt a glyph stroke is a pixel wide and hardly any
+    // pixel is pure ink. The 4× sheet above stays, because it is the right magnification for
+    // asking where the two baselines landed.
+
+    /// The free-space figures the stack v2 sheet prints: 0, 5, 41, 128, 512 GB.
+    private static let stack2Frees: [Int64] = [0, 5, 41, 128, 512].map { Int64($0) * 1_000_000_000 }
+
+    @Test("the stack v2 caption is bigger ink than the line it replaces, inside the width bound")
+    @MainActor
+    func stack2LegibilityBudget() {
+        // The caption went from 7 pt to 9 pt: the same words, measurably more ink, and the
+        // tracking was cut to pay for it. Both halves of that trade have to hold.
+        let seven = NSFont.monospacedSystemFont(ofSize: 7, weight: .regular)
+        #expect(MenuBarGauge.stackSmallFont.pointSize > seven.pointSize)
+        #expect(MenuBarGauge.stackSmallFont.capHeight > seven.capHeight)
+        #expect(MenuBarGauge.stackAdvance(
+            MenuBarGauge.stackCaption,
+            font: MenuBarGauge.stackSmallFont,
+            tracking: MenuBarGauge.stackTracking
+        ) > MenuBarGauge.stackAdvance(MenuBarGauge.stackCaption, font: seven, tracking: 0.8))
+        // The figure grew a point too, and the pair still never asks for more bar than it is given.
+        #expect(MenuBarGauge.stackBigFont.pointSize > 12)
+        #expect(MenuBarGauge.stackHeight <= MenuBarGauge.stackBarThickness)
+        // The width bound the pass set: the widest figure it can print — 512 GB — stays inside
+        // ~46 pt, and every figure costs the same room, because the caption is the wider line at
+        // all of them.
+        for gigabytes in [0, 5, 41, 128, 512] {
+            let free = Int64(gigabytes) * gb
+            #expect(MenuBarGauge.stackWidth(free: free) <= 46, "\(gigabytes) GB is over the width bound")
+        }
+        #expect(MenuBarGauge.stackAdvance(
+            MenuBarGauge.stackCaption,
+            font: MenuBarGauge.stackSmallFont,
+            tracking: MenuBarGauge.stackTracking
+        ) > MenuBarGauge.stackAdvance("512", font: MenuBarGauge.stackBigFont))
+        // Still the compact of the two drawn styles: the whole stack costs less room than the
+        // bar glyph plus its digits.
+        #expect(MenuBarGauge.stackTitleWidth(free: 512 * gb) < MenuBarGauge.barTitleWidth(free: 512 * gb))
+    }
+
+    /// Pixels in one horizontal band of a plate that are `ink` laid over `back`: the
+    /// directional test `compactInk` makes, asked of one line of the stack at a time. The band
+    /// is given in the box's own bottom-up points, so a line is addressed by its baseline, and
+    /// the test is on directions rather than colour counts because at the bar's real scale a
+    /// glyph stroke is one pixel wide and almost no pixel is pure.
+    private func stack2Ink(
+        _ rep: NSBitmapImageRep,
+        ink: NSColor,
+        over back: NSColor,
+        low: CGFloat = -.infinity,
+        high: CGFloat = .infinity,
+        scale: Int,
+        minAlpha: CGFloat = 0.85
+    ) -> Int {
+        guard let want = blended(ink, over: back),
+              let w = want.usingColorSpace(.sRGB), let b = back.usingColorSpace(.sRGB) else { return 0 }
+        let vr = w.redComponent - b.redComponent
+        let vg = w.greenComponent - b.greenComponent
+        let vb = w.blueComponent - b.blueComponent
+        let vv = vr * vr + vg * vg + vb * vb
+        guard vv > 0 else { return 0 }
+        var count = 0
+        for row in 0..<rep.pixelsHigh {
+            let y = (CGFloat(rep.pixelsHigh - row) - 0.5) / CGFloat(scale)
+            guard y > low, y <= high else { continue }
+            for col in 0..<rep.pixelsWide {
+                guard let pixel = rep.colorAt(x: col, y: row)?.usingColorSpace(.sRGB) else { continue }
+                let dr = pixel.redComponent - b.redComponent
+                let dg = pixel.greenComponent - b.greenComponent
+                let db = pixel.blueComponent - b.blueComponent
+                let dv = dr * vr + dg * vg + db * vb
+                let dd = (dr * dr + dg * dg + db * db).squareRoot()
+                guard dd > 3.0 / 255 else { continue }
+                if dv / vv >= minAlpha, dv / (dd * vv.squareRoot()) >= 0.98 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    /// The rows of a plate that carry ink worth the name, counted from the top of the bitmap.
+    /// A threshold rather than "any alpha at all", because at one pixel per point a glyph sheds
+    /// a percent or two of fringe past its own bounds, and a row of fringe is not a clipped row.
+    private func stack2InkRows(_ rep: NSBitmapImageRep, minAlpha: CGFloat = 0.05) -> [Int] {
+        var rows: [Int] = []
+        for row in 0..<rep.pixelsHigh {
+            var inked = 0
+            for col in 0..<rep.pixelsWide {
+                if rep.colorAt(x: col, y: row)?.alphaComponent ?? 0 > minAlpha { inked += 1 }
+            }
+            if inked > 0 { rows.append(row) }
+        }
+        return rows
+    }
+
+    /// Pixels in one horizontal band that are not the plate's own background — how much room a
+    /// line of the stack actually takes at the bar's scale, whichever ink it landed as. The band
+    /// is in points and the plate is one pixel per point, which is the scale this sheet draws at.
+    private func stack2BandDeviates(
+        _ rep: NSBitmapImageRep,
+        _ back: NSColor,
+        low: CGFloat,
+        high: CGFloat
+    ) -> Int {
+        guard let b = back.usingColorSpace(.sRGB) else { return 0 }
+        var count = 0
+        for row in 0..<rep.pixelsHigh {
+            let y = CGFloat(rep.pixelsHigh - row) - 0.5
+            guard y > low, y <= high else { continue }
+            for col in 0..<rep.pixelsWide {
+                guard let pixel = rep.colorAt(x: col, y: row)?.usingColorSpace(.sRGB) else { continue }
+                if abs(pixel.redComponent - b.redComponent) > 3.0 / 255
+                    || abs(pixel.greenComponent - b.greenComponent) > 3.0 / 255
+                    || abs(pixel.blueComponent - b.blueComponent) > 3.0 / 255 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    /// The stack v2 sheet: 3 tiers × 5 figures on the menu bar's own strip and the same grid
+    /// again on a mid-blue one, every title drawn at the size the status item draws it — one
+    /// pixel per point, no upscaling, because "is the caption readable in a real menu bar" is
+    /// only answered at that size.
+    @MainActor
+    private func stack2Grid(variant: SheetVariant) throws -> NSBitmapImageRep {
+        let cell = NSSize(
+            width: MenuBarGauge.stackWidth(free: 41 * gb),
+            height: MenuBarGauge.stackHeight
+        )
+        let gap: CGFloat = 10
+        let rowLabel: CGFloat = 76
+        let heading: CGFloat = 18
+        let valueRow: CGFloat = 20
+        let pad: CGFloat = 14
+        let stripPad: CGFloat = 8
+        let cols = CGFloat(Self.stack2Frees.count)
+        let rows = CGFloat(Self.sheetTiers.count)
+        let gridHeight = rows * cell.height + (rows - 1) * gap
+        let width = pad + rowLabel + cols * cell.width + (cols - 1) * gap + pad
+        // One column of bands, top to bottom: the menu bar's heading, its grid, the figures it
+        // printed, a gap, the blue strip's heading, and the same grid again inside the strip.
+        let height = pad + heading + gridHeight + valueRow + gap + heading + 2 * stripPad + gridHeight + pad
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(width), pixelsHigh: Int(height),
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        // One pixel per point: the sheet is the menu bar, not a poster of it.
+        rep.size = NSSize(width: width, height: height)
+        let appearance = try #require(NSAppearance(named: variant.appearance))
+        let ink = srgb(Ledger.inkNS, in: variant.appearance) ?? .labelColor
+        appearance.performAsCurrentDrawingAppearance {
+            guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            variant.bar.setFill()
+            NSBezierPath(rect: NSRect(x: 0, y: 0, width: width, height: height)).fill()
+
+            /// Draws one heading plus its three tier rows, counting down from `top`, and hands
+            /// back the floor of the last row. The context is not flipped, so every position is
+            /// measured from the ceiling of the sheet.
+            @MainActor func block(_ title: String, top: CGFloat, strip: NSColor?, labelInk: NSColor) -> CGFloat {
+                drawLabel(title, at: NSPoint(x: pad, y: top - heading + 4), color: ink)
+                if let strip {
+                    strip.setFill()
+                    NSBezierPath(roundedRect: NSRect(
+                        x: pad,
+                        y: top - heading - gridHeight - 2 * stripPad,
+                        width: width - 2 * pad,
+                        height: gridHeight + 2 * stripPad
+                    ), xRadius: 4, yRadius: 4).fill()
+                }
+                var rowFloor = top - heading
+                for (row, tier) in Self.sheetTiers.enumerated() {
+                    rowFloor = top - heading - CGFloat(row) * (cell.height + gap) - cell.height
+                    drawLabel(tierName(tier), at: NSPoint(x: pad + 2, y: rowFloor + cell.height / 2 - 6), color: labelInk)
+                    for (col, free) in Self.stack2Frees.enumerated() {
+                        let x = pad + rowLabel + CGFloat(col) * (cell.width + gap)
+                        MenuBarGauge.stackImage(free: free, tier: tier)
+                            .draw(in: NSRect(x: x, y: rowFloor, width: cell.width, height: cell.height))
+                    }
+                }
+                return rowFloor
+            }
+
+            // The menu bar's own strip is the page: the same ink the status item would give the
+            // title, at the same size, with nothing between the two.
+            let lastRow = block("on the menu bar (real size: 1 px per pt)", top: height - pad, strip: nil, labelInk: ink)
+            let labels = lastRow - valueRow + 4
+            for (col, free) in Self.stack2Frees.enumerated() {
+                let x = pad + rowLabel + CGFloat(col) * (cell.width + gap)
+                drawLabel(MenuBarGauge.stackFigure(free: free), at: NSPoint(x: x, y: labels), color: ink, centeredIn: cell.width)
+            }
+            // The mid-blue strip: the wallpaper case, in the same columns. The figure is the
+            // label colour composited onto the blue at every tier; only the caption moves hue,
+            // and only at alert.
+            _ = block(
+                "on mid-blue (tinted at alert only)",
+                top: labels - valueRow - gap,
+                strip: Self.wallpaperBlue,
+                labelInk: .white
+            )
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return rep
+    }
+
+    /// The visual check the second stack pass asked for: the figures 0, 5, 41, 128 and 512 GB
+    /// across the three tiers, on light, dark and mid-blue strips at the menu bar's real scale,
+    /// written to `.build/stack2-check/` as one PNG per cell per surface plus a contact sheet per
+    /// appearance, and asserted pixel by pixel so "the 9 pt caption is legible at 1 px per point,
+    /// the block fits the bar with nothing clipped, and the tint is amber-free and alert-only"
+    /// is a fact rather than an impression.
+    @Test("the stack v2 contact sheet: real scale, caption legible, nothing clipped, amber never")
+    @MainActor
+    func stack2ContactSheet() throws {
+        // The menu bar's own scale. The first stack sheet is drawn at 4× to be inspected; this
+        // one is not, because the thing being inspected is legibility at the size the bar gives.
+        let scale = 1
+        let out = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // Tests/StorageWatchTests
+            .deletingLastPathComponent()   // Tests
+            .deletingLastPathComponent()   // repo root
+            .appendingPathComponent(".build/stack2-check", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        var written: [URL] = []
+        for variant in Self.sheetVariants {
+            let amber = try #require(srgb(MenuBarGauge.amberNS, in: variant.appearance))
+            let alert = try #require(srgb(MenuBarGauge.stackCaptionAlert, in: variant.appearance))
+            let secondary = try #require(srgb(MenuBarGauge.stackCaptionInk, in: variant.appearance))
+            let label = try #require(srgb(NSColor.labelColor, in: variant.appearance))
+
+            for tier in Self.sheetTiers {
+                // Where the whole block landed, per value: the same rows for every value is the
+                // claim that neither line shifts when the digit count does.
+                var edges: [(first: Int, last: Int)] = []
+
+                for free in Self.stack2Frees {
+                    let bounds = stackBounds(free: free)
+                    let big = MenuBarGauge.stackBigBaseline(in: bounds)
+                    let split = big - MenuBarGauge.stackGap / 2
+                    let figure = MenuBarGauge.stackFigure(free: free)
+
+                    // A transparent plate at the bar's own scale: the ink's own coverage, so
+                    // the vertical fit is measured without a background answering for it.
+                    let plate = try renderStack(
+                        free: free, tier: tier, background: nil, in: variant.appearance, scale: scale
+                    )
+                    #expect(plate.pixelsHigh == Int(MenuBarGauge.stackHeight)
+                        * scale, "the plate is not the bar's own height in \(variant.name)")
+                    let inked = stack2InkRows(plate)
+                    let first = try #require(inked.first, "\(tier) at \(figure) GB drew nothing in \(variant.name)")
+                    let last = try #require(inked.last, "\(tier) at \(figure) GB drew nothing in \(variant.name)")
+                    // Nothing is clipped: the row along the ceiling of the box and the row along
+                    // its floor are still bare, so the point of inset is doing its job at the
+                    // scale the bar draws at, not only in the layout above it.
+                    #expect(first > 0, "\(tier) at \(figure) GB touches the top of the bar in \(variant.name)")
+                    #expect(last < plate.pixelsHigh - 1,
+                        "\(tier) at \(figure) GB touches the bottom of the bar in \(variant.name)")
+                    // The two lines stay two lines: at least one whole row between them carries
+                    // no ink at all — the gap the box promises — and together they spend the
+                    // height the pass gave them, which is what a 20 pt box never did.
+                    let bare = (first...last).filter { !inked.contains($0) }
+                    #expect(!bare.isEmpty,
+                        "\(tier) at \(figure) GB runs its two lines together in \(variant.name)")
+                    #expect(last - first + 1 >= 15,
+                        "\(tier) at \(figure) GB does not use the bar's height in \(variant.name)")
+                    #expect(stackPainted(plate) > 120, "\(tier) at \(figure) GB is too thin in \(variant.name)")
+                    edges.append((first, last))
+
+                    for surface in [(key: "bar", value: variant.bar), (key: "blue", value: Self.wallpaperBlue)] {
+                        let rep = try renderStack(
+                            free: free, tier: tier, background: surface.value,
+                            in: variant.appearance, scale: scale
+                        )
+                        let stem = surface.key == "bar"
+                            ? "\(variant.name)-\(tier.label)-\(figure)"
+                            : "\(variant.name)-blue-\(tier.label)-\(figure)"
+                        let url = out.appendingPathComponent("\(stem).png")
+                        try write(rep, to: url)
+                        written.append(url)
+
+                        // The figure is the menu bar's own label ink at every tier, on the bar
+                        // and composited on blue alike: the big line never takes the hue.
+                        #expect(stack2Ink(rep, ink: label, over: surface.value, low: split, high: bounds.maxY, scale: scale) > 20,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name): the figure must be label ink")
+                        // The caption is legible at the size the bar gives it: the line puts a
+                        // real amount of ink on the plate — a whole 9 pt line, not a smudge —
+                        // and the ink that lands is the ink the rule promises: plain secondary at
+                        // the two neutral tiers, the brighter vermilion at alert.
+                        #expect(stack2BandDeviates(rep, surface.value, low: -.infinity, high: split) > 90,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name): the caption is barely there")
+                        let captionInk = tier == .alert ? alert : secondary
+                        #expect(stack2Ink(
+                            rep, ink: captionInk, over: surface.value,
+                            low: -.infinity, high: split, scale: scale, minAlpha: 0.45
+                        ) > 50, "\(tier) at \(figure) on \(surface.key) in \(variant.name): the caption must read as \(tier == .alert ? "vermilion" : "secondary") ink")
+                        #expect(stack2Ink(rep, ink: captionInk, over: surface.value, low: -.infinity, high: split, scale: scale) > 10,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name): the caption has no solid ink")
+                        // Not one pixel of amber, at any tier: the middle tier is a warning about
+                        // the disk, not a colour on the caption.
+                        #expect(stack2Ink(rep, ink: amber, over: surface.value, scale: scale, minAlpha: 0.5) == 0,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name) carries amber")
+                        // Vermilion is the alert tier's alone, and it stops at the caption: the
+                        // two neutral tiers have none of it anywhere, and the alert tier has none
+                        // of it above the figure's baseline.
+                        let alertInCaption = stack2Ink(
+                            rep, ink: alert, over: surface.value, low: -.infinity, high: split, scale: scale, minAlpha: 0.5
+                        )
+                        let alertInFigure = stack2Ink(
+                            rep, ink: alert, over: surface.value, low: split, high: bounds.maxY, scale: scale, minAlpha: 0.5
+                        )
+                        #expect(alertInFigure == 0,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name): the figure carries the alert hue")
+                        if tier == .alert {
+                            #expect(alertInCaption > 50,
+                                "alert at \(figure) on \(surface.key) in \(variant.name): the caption must carry the hue")
+                        } else {
+                            #expect(alertInCaption == 0,
+                                "\(tier) at \(figure) on \(surface.key) in \(variant.name): the caption must stay neutral")
+                        }
+                    }
+                }
+
+                // The block never shifts: every figure puts its ink on the same rows of the bar,
+                // within a pixel of anti-aliasing — the pixel proof, at real scale, that both
+                // baselines ignore the figure.
+                let reference = try #require(edges.first)
+                for (index, edge) in edges.enumerated() {
+                    #expect(abs(edge.first - reference.first) <= 1 && abs(edge.last - reference.last) <= 1,
+                        "\(Self.stack2Frees[index]) GB moved the block: \(edge) against \(reference) at \(tier) in \(variant.name)")
+                }
+            }
+
+            let sheet = try stack2Grid(variant: variant)
+            let url = out.appendingPathComponent("contact-\(variant.name).png")
+            try write(sheet, to: url)
+            written.append(url)
+        }
+
+        #expect(written.count == Self.sheetVariants.count
+            * (Self.sheetTiers.count * Self.stack2Frees.count * 2 + 1))
         for url in written {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             let size = try #require(attributes[.size] as? Int)

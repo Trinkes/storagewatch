@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 CONFIG="${1:-release}"
 APP_NAME="StorageWatch"
 BUNDLE_ID="pt.trinkes.storagewatch"
-VERSION="1.6.0"
+VERSION="1.6.1"
 DIST="dist"
 APP="${DIST}/${APP_NAME}.app"
 

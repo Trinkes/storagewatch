@@ -79,8 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             button.attributedTitle = model.menuBarCompactTitle
         case .stack:
             // Both lines are one image: the figure is what the eye lands on, the caption says
-            // what it is counting and carries the pressure. Nothing is drawn beside it, so the
-            // image is the whole title.
+            // what it is counting and carries the only hue the style has, at the alert tier.
+            // Nothing is drawn beside it, so the image is the whole title.
             button.image = MenuBarGauge.stackImage(
                 free: model.disk.freeBytes,
                 tier: model.menuBarTier
