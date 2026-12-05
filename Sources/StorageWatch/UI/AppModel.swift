@@ -144,6 +144,16 @@ final class AppModel {
         MenuBarGauge.percentTitle(free: disk.freeBytes, total: disk.totalBytes)
     }
 
+    /// ` 312 GB free` — the text the `Bar` style puts beside the glyph.
+    var menuBarBarText: String {
+        MenuBarGauge.barText(free: disk.freeBytes)
+    }
+
+    /// The `Bar` title: the free-space figure in the tier's colour.
+    var menuBarBarTitle: NSAttributedString {
+        MenuBarGauge.barTitle(free: disk.freeBytes, tier: menuBarTier)
+    }
+
     /// Hover text with the exact figures, in every style.
     var menuBarTooltip: String {
         MenuBarGauge.tooltip(free: disk.freeBytes, total: disk.totalBytes)
@@ -154,14 +164,16 @@ final class AppModel {
         MenuBarGauge.menuLine(free: disk.freeBytes, total: disk.totalBytes)
     }
 
-    /// What the menu-bar redraw is gated on: the style, the tier and the rounded percent.
-    /// A poll that moves the needle by a fifth of a point changes nothing here, so the item
-    /// is never reassigned — and never flickers.
+    /// What the menu-bar redraw is gated on: the style, the tier and the rounded percent —
+    /// plus the free-space figure for the styles that print it. A poll that moves the needle
+    /// by a fifth of a point changes nothing here, so the item is never reassigned — and never
+    /// flickers.
     var menuBarSignature: String {
         MenuBarGauge.signature(
             style: settings.menuBarStyle,
             tier: menuBarTier,
-            percent: MenuBarGauge.usedPercent(free: disk.freeBytes, total: disk.totalBytes)
+            percent: MenuBarGauge.usedPercent(free: disk.freeBytes, total: disk.totalBytes),
+            freeText: ByteFormat.string(disk.freeBytes)
         )
     }
 

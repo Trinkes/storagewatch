@@ -370,26 +370,31 @@ enum SampleInterval: String, Codable, Sendable, CaseIterable, Comparable {
 ///
 /// `rawValue` is what lands in the persisted settings JSON, so it stays short and stable.
 enum MenuBarStyle: String, Codable, Sendable, CaseIterable {
-    /// The compact disk gauge: fill = used capacity, colour = pressure. The default.
+    /// The fill bar plus the free-space figure — the classic RAM-monitor title. The default.
+    case bar
+    /// The compact disk gauge: fill = used capacity, colour = pressure.
     case disk
     /// The free-space figure as monospaced text — what the app shipped with.
     case text
     /// Used capacity as `91%`, in the gauge's tier colours.
     case percent
 
-    static let `default`: MenuBarStyle = .disk
+    /// Only users with no stored preference land here: a persisted choice always wins, and a
+    /// settings blob from before the gauge existed has no key at all (see `AppSettings`).
+    static let `default`: MenuBarStyle = .bar
 
     /// The label the segmented control prints.
     var label: String {
         switch self {
+        case .bar: "Bar"
         case .disk: "Disk"
         case .text: "Text"
         case .percent: "Percent"
         }
     }
 
-    /// Disk first (it is the default), then the two text styles.
-    static let ordered: [MenuBarStyle] = [.disk, .text, .percent]
+    /// Bar first (it is the default), then the cylinder, then the two text styles.
+    static let ordered: [MenuBarStyle] = [.bar, .disk, .text, .percent]
 
     /// What the ring-gauge builds wrote for this slot. The cylinder replaced the ring in the
     /// same place, so the old name decodes to `.disk` instead of falling back to the default

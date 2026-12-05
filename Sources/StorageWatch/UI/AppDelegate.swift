@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        // Terminal Ledger: the text styles are monospaced; the disk is a drawn image.
+        // Terminal Ledger: the text styles are monospaced; the bar and the disk are drawn images.
         item.button?.font = MenuBarGauge.menuFont
         menu.delegate = self
         menu.autoenablesItems = false
@@ -52,9 +52,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Pushes the current disk state and style at the button.
     ///
-    /// The disk is the default: a 16 pt glyph whose fill is used capacity and whose colour is
-    /// the pressure tier. Because the glyph carries no digits, the exact figures live in the
-    /// tooltip (all three styles) and in the first line of the menu.
+    /// The bar is the default: a 28 × 8 pt track whose fill is used capacity and whose colour
+    /// is the pressure tier, next to the free-space figure. Every style shares the tooltip,
+    /// and the styles whose glyph carries no digits also get the figures in the first line of
+    /// the menu.
     private func applyMenuBar(force: Bool = false) {
         guard let button = statusItem?.button else { return }
         let signature = model.menuBarSignature
@@ -63,6 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         button.toolTip = model.menuBarTooltip
         switch model.settings.menuBarStyle {
+        case .bar:
+            // Glyph plus digits: the bar is the used share, the text is what is left.
+            button.image = MenuBarGauge.barImage(fraction: model.menuBarFraction, tier: model.menuBarTier)
+            button.imagePosition = .imageLeft
+            button.attributedTitle = model.menuBarBarTitle
         case .disk:
             button.image = MenuBarGauge.image(fraction: model.menuBarFraction, tier: model.menuBarTier)
             button.imagePosition = .imageOnly

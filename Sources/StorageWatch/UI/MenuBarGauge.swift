@@ -3,15 +3,17 @@ import Foundation
 
 // MARK: - Menu-bar disk gauge
 //
-// The menu-bar item is one 16 pt glyph carrying two channels: how full the volume is, and
-// how much pressure that means. Every decision behind those channels is a pure function
-// here — the tier, the fill mapping and the strings — so they are unit-testable without a
-// status item, and `AppDelegate` only pushes values at the button.
+// Every menu-bar style says the same two things: how full the volume is, and how much
+// pressure that means. Every decision behind those two channels is a pure function here —
+// the tier, the fill mapping and the strings — so they are unit-testable without a status
+// item, and `AppDelegate` only pushes values at the button.
 //
-// The glyph is a hard-drive silhouette that fills from the bottom like a fuel tank: the
-// outline is the whole capacity, the fill is the used share of it. The wide text title
-// ("39.5 GB free") is gone, so the exact figures live in the two places a glyph cannot
-// reach: the tooltip and the first line of the dropdown.
+// The default style, `Bar`, is the classic RAM monitor: a 28 × 8 pt horizontal track filled
+// from the left with the used share, next to the free-space figure (` 312 GB free`). The
+// cylinder that replaced the ring — a 16 pt hard-drive silhouette that fills from the bottom
+// like a fuel tank — is still there as the `Disk` style. Where a glyph carries no digits,
+// the exact figures live in the two places it cannot reach: the tooltip and the first line
+// of the dropdown, which every style shares.
 
 /// Pressure tier of the gauge — a pure function of free bytes, total bytes and the alert
 /// threshold (see `MenuBarGauge.tier`).
@@ -131,6 +133,66 @@ enum MenuBarGauge {
         return min(max(tank.height * CGFloat(share), minFillHeight), tank.height)
     }
 
+    // MARK: Bar geometry
+    //
+    // The `Bar` style is the classic RAM monitor: a horizontal track with the used share
+    // filled from the left, plus the free-space figure next to it. The box is 28 × 8 pt —
+    // wider than it is tall, because it is a meter rather than an icon, and it shares the
+    // status item's height budget with the text beside it. The hairline is stroked on a
+    // centreline inset from the box, so (exactly like the cylinder) the inked shape never
+    // reaches the edge of the glyph; the fill lives inside it, inset again, so the track
+    // always reads as the whole capacity even when the bar is full.
+
+    /// Width of the bar glyph, in points.
+    static let barWidth: CGFloat = 28
+    /// Height of the bar glyph, in points.
+    static let barHeight: CGFloat = 8
+    /// Hairline weight of the track.
+    static let barLineWidth: CGFloat = 1
+    /// Air left between the box and the track's outer edge, so the stroke cannot clip.
+    static let barAir: CGFloat = 0.5
+    /// Corner radius of the track, measured on its outer edge.
+    static let barCorner: CGFloat = 2
+    /// How far the fill is held inside the box on every side — past the hairline, so the
+    /// track is never painted over.
+    static let barFillInset: CGFloat = 1.5
+    /// Corner radius of the fill. Smaller than the track's, because it sits inside it: the
+    /// two nest instead of fighting.
+    static let barFillCorner: CGFloat = 1
+    /// The shortest fill that gets drawn at all — the same rule as the cylinder's
+    /// `minFillHeight`, on the horizontal axis: a disk that is not empty must not read as
+    /// empty, so any non-zero share renders at least this wide. Zero stays exactly empty.
+    static let barMinFillWidth: CGFloat = 2
+
+    /// The centreline the track is stroked on.
+    static func barTrackRect(in bounds: NSRect) -> NSRect {
+        bounds.insetBy(dx: barAir + barLineWidth / 2, dy: barAir + barLineWidth / 2)
+    }
+
+    /// Corner radius of the stroked centreline.
+    static var barPathCorner: CGFloat { barCorner - barLineWidth / 2 }
+
+    /// The rounded track itself — the whole capacity, as one stroked path.
+    static func barTrack(in bounds: NSRect) -> NSBezierPath {
+        NSBezierPath(roundedRect: barTrackRect(in: bounds), xRadius: barPathCorner, yRadius: barPathCorner)
+    }
+
+    /// The box the fill grows inside: the glyph inset on every side, so the ink starts
+    /// clear of the hairline.
+    static func barFillRect(in bounds: NSRect) -> NSRect {
+        bounds.insetBy(dx: barFillInset, dy: barFillInset)
+    }
+
+    /// How wide the fill is, in points: the used share of the interior, floored at
+    /// `barMinFillWidth` so a barely-used disk still shows a nub, and capped at the
+    /// interior. A zero (or unrepresentable) share draws nothing at all.
+    static func barFillWidth(in bounds: NSRect, fraction: Double) -> CGFloat {
+        let share = fillFraction(usedFraction: fraction)
+        guard share > 0 else { return 0 }
+        let interior = barFillRect(in: bounds)
+        return min(max(interior.width * CGFloat(share), barMinFillWidth), interior.width)
+    }
+
     // MARK: Colours
 
     /// The middle tier: ochre amber, dark enough to hold AA on a light menu bar and lifted
@@ -148,6 +210,26 @@ enum MenuBarGauge {
         switch tier {
         case .calm: trackNS
         case .busy, .alert: tier.arcColor
+        }
+    }
+
+    /// The bar's track: secondary ink while there is room, the tier's own colour under
+    /// alert — the point where the whole title, bar and digits alike, turns vermilion.
+    /// Amber is the exception that is not: at the middle tier only the fill moves hue, so
+    /// the track keeps reading as the capacity behind it.
+    static func barTrackColor(for tier: GaugeTier) -> NSColor {
+        switch tier {
+        case .calm, .busy: trackNS
+        case .alert: tier.arcColor
+        }
+    }
+
+    /// The bar's digits: the menu bar's own label colour, or vermilion at the alert tier —
+    /// the same shift the glyph makes, so the title reads as one object.
+    static func barTitleColor(for tier: GaugeTier) -> NSColor {
+        switch tier {
+        case .calm, .busy: NSColor.labelColor
+        case .alert: tier.arcColor
         }
     }
 
@@ -220,6 +302,13 @@ enum MenuBarGauge {
         "\(usedPercent(free: free, total: total))%"
     }
 
+    /// ` 312 GB free` — the text beside the bar: the free-space figure only, with the gap
+    /// that separates it from the glyph. The bar carries the used share, so the digits carry
+    /// what the bar cannot: how much room is left.
+    static func barText(free: Int64) -> String {
+        " \(ByteFormat.string(free)) free"
+    }
+
     /// The figures the glyph cannot carry: `39.5 GB free · 91% used`.
     static func numbers(free: Int64, total: Int64) -> String {
         "\(ByteFormat.string(free)) free · \(usedPercent(free: free, total: total))% used"
@@ -239,8 +328,15 @@ enum MenuBarGauge {
     /// The redraw gate. Two states with the same signature look identical, so the status
     /// item is only touched when the style, the tier or the rounded percent moves — which
     /// is what keeps a 60 s poll from flickering the glyph.
-    static func signature(style: MenuBarStyle, tier: GaugeTier, percent: Int) -> String {
-        "\(style.rawValue)-\(tier.label)-\(percent)"
+    ///
+    /// `Bar` also carries the free-space figure, which moves far more finely than the
+    /// percentage does (a tenth of a gigabyte changes `312 GB`, not 1 % of a 500 GB disk),
+    /// so for that style the figure is part of the signature: a poll that changes what the
+    /// title says is a meaningful change.
+    static func signature(style: MenuBarStyle, tier: GaugeTier, percent: Int, freeText: String = "") -> String {
+        var parts = [style.rawValue, tier.label, String(percent)]
+        if style == .bar { parts.append(freeText) }
+        return parts.joined(separator: "-")
     }
 
     // MARK: - Drawing
@@ -258,6 +354,25 @@ enum MenuBarGauge {
         image.isTemplate = false
         image.accessibilityDescription = "Disk usage cylinder, \(Int((arcDegrees(usedFraction: fraction) / fullSweep * 100).rounded()))% used (\(tier.label))"
         return image
+    }
+
+    /// The bar glyph: a hairline track with the used capacity filled from the left in the
+    /// tier's colour, on a track that stays secondary ink until the alert tier takes the
+    /// whole title. Not a template image — the colour is half the message.
+    static func barImage(fraction: Double, tier: GaugeTier) -> NSImage {
+        let image = NSImage(size: NSSize(width: barWidth, height: barHeight), flipped: false) { bounds in
+            drawBar(in: bounds, fraction: fraction, tier: tier)
+            return true
+        }
+        image.isTemplate = false
+        image.accessibilityDescription = "Disk usage bar, \(Int((arcDegrees(usedFraction: fraction) / fullSweep * 100).rounded()))% used (\(tier.label))"
+        return image
+    }
+
+    /// The bar style's title: the glyph plus ` 312 GB free` in the menu font, the digits in
+    /// the label colour — or vermilion at the alert tier, where the whole title shifts.
+    static func barTitle(free: Int64, tier: GaugeTier) -> NSAttributedString {
+        attributedTitle(barText(free: free), color: barTitleColor(for: tier))
     }
 
     /// Monospaced menu-bar title in a tier colour, for the `Percent` style.
@@ -318,5 +433,26 @@ enum MenuBarGauge {
         line.lineWidth = slotWidth
         stroke.setStroke()
         line.stroke()
+    }
+
+    /// The bar: the track is drawn last so its hairline reads on top of the ink, and the
+    /// fill is a plain rounded rect inset inside it — no clip, no second border, and no
+    /// chance of the ink squaring off the track's corners.
+    private static func drawBar(in bounds: NSRect, fraction: Double, tier: GaugeTier) {
+        let fill = barFillWidth(in: bounds, fraction: fraction)
+        if fill > 0 {
+            let interior = barFillRect(in: bounds)
+            let rect = NSRect(x: interior.minX, y: interior.minY, width: fill, height: interior.height)
+            // A 2 pt nub in a 5 pt band is rounder than it is wide; clamping the radius to
+            // half the shorter side keeps it a pill instead of a broken shape.
+            let radius = min(barFillCorner, rect.width / 2, rect.height / 2)
+            tier.arcColor.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+        }
+
+        let track = barTrack(in: bounds)
+        track.lineWidth = barLineWidth
+        barTrackColor(for: tier).setStroke()
+        track.stroke()
     }
 }

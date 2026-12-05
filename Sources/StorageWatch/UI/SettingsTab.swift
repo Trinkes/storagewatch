@@ -87,7 +87,7 @@ struct SettingsTab: View {
                     .fixedSize()
                     .accessibilityLabel("Menu bar item style")
                 }
-                noteRow("Disk: a 16 pt drive that fills from the bottom — the fill is used capacity, the colour is pressure (ink under \(MenuBarGauge.busyPercent)%, amber to \(MenuBarGauge.alertPercent)%, vermilion past that or below the alert threshold). Text: the free-space figure. Percent: used capacity as `91%`. The exact numbers are never more than a hover or a click away: they are the tooltip and the first line of the menu.")
+                noteRow("Bar: a 28 × 8 pt track filled left to right with used capacity, next to the free-space figure — at the vermilion tier the whole title, bar and digits, shifts hue. Disk: a 16 pt drive that fills from the bottom. For both, the colour is pressure (ink under \(MenuBarGauge.busyPercent)%, amber to \(MenuBarGauge.alertPercent)%, vermilion past that or below the alert threshold). Text: the free-space figure. Percent: used capacity as `91%`. The exact numbers are never more than a hover or a click away: they are the tooltip and the first line of the menu.")
 
                 SectionRule("Worktrees")
 
