@@ -52,10 +52,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Pushes the current disk state and style at the button.
     ///
-    /// The bar is the default: a 28 × 8 pt track whose fill is used capacity and whose colour
-    /// is the pressure tier, next to the free-space figure. Every style shares the tooltip,
-    /// and the styles whose glyph carries no digits also get the figures in the first line of
-    /// the menu.
+    /// The bar is the default: a slim 18 × 6 pt track whose fill is used capacity and whose
+    /// colour is the pressure tier, next to the free-space figure in whole gigabytes. The
+    /// track and the digits stay neutral at every tier — only the fill carries the hue, so the
+    /// title reads on a light bar, a dark bar or a blue wallpaper. Every style shares the
+    /// tooltip, and the styles whose glyph carries no digits also get the figures in the first
+    /// line of the menu.
     private func applyMenuBar(force: Bool = false) {
         guard let button = statusItem?.button else { return }
         let signature = model.menuBarSignature
@@ -65,7 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.toolTip = model.menuBarTooltip
         switch model.settings.menuBarStyle {
         case .bar:
-            // Glyph plus digits: the bar is the used share, the text is what is left.
+            // Glyph plus digits: the bar is the used share, the text is what is left. The
+            // digits never take the tier's hue — the fill alone signals pressure.
             button.image = MenuBarGauge.barImage(fraction: model.menuBarFraction, tier: model.menuBarTier)
             button.imagePosition = .imageLeft
             button.attributedTitle = model.menuBarBarTitle

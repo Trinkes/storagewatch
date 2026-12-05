@@ -5,9 +5,10 @@ Swift 6.3 / SwiftUI + AppKit, Apple Silicon, macOS 26. **No external dependencie
 stdlib and system frameworks only, built with SwiftPM.
 
 The menu-bar item is a **fill bar plus the free-space figure** — the classic RAM monitor:
-a 28 × 8 pt track that fills from the left as the volume fills up, tinted by pressure, beside
-`312.0 GB free`. A `Disk` style squeezes the same two channels into a 16 pt drive silhouette
-that fills from the bottom, with no digits at all. Clicking either opens the main window with
+a slim 18 × 6 pt track that fills from the left as the volume fills up, beside `41 GB` in the
+menu bar's own ink. Only the fill is tinted by pressure. A `Disk` style squeezes the same two
+channels into a 16 pt drive silhouette that fills from the bottom, with no digits at all.
+Clicking either opens the main window with
 six tabs: **Clean · Caches · Worktrees · Explorer · History · Settings**.
 
 The interface follows the **Terminal Ledger** theme in [`DESIGN.md`](DESIGN.md): warm
@@ -18,7 +19,7 @@ and alignment, never custom-drawn widgets.
 
 ```
 swift build -c release      # build
-swift test                  # 139 tests, all hermetic (temp dirs + fake mode)
+swift test                  # 142 tests, all hermetic (temp dirs + fake mode)
 ./build-app.sh              # -> dist/StorageWatch.app
 ./make-dmg.sh               # -> dist/StorageWatch-<version>.dmg
 ```
@@ -51,14 +52,14 @@ safe each one is to remove, and reclaims them in one action.
 
 ## The menu-bar item
 
-The default style is the classic RAM monitor: a 28 × 8 pt fill bar next to the free-space
-figure — three channels, one glance:
+The default style is the classic RAM monitor: a slim 18 × 6 pt fill bar next to the
+free-space figure — three channels, one glance:
 
 | Channel | Encoding |
 | --- | --- |
-| **Bar** | a hairline track that is the whole volume, filled left → right with used capacity (0 % is an empty track, 100 % a full one, and any non-zero share shows at least a 2 pt nub, so a nearly-idle disk is never mistaken for an empty one) |
-| **Digits** | the free-space figure — `312.0 GB free` — in the monospaced menu font, which is what a bar on its own cannot say |
-| **Colour** | the pressure tier: **ink** under 75 % used · **amber** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse. At vermilion the whole title shifts hue: track, fill and digits alike |
+| **Bar** | a hairline track that is the whole volume, filled left → right with used capacity (0 % is an empty track, 100 % a full one, and any non-zero share shows at least a 1.5 pt nub, so a nearly-idle disk is never mistaken for an empty one) |
+| **Digits** | the free-space figure in whole gigabytes — `41 GB` — in the monospaced menu font, which is what a bar on its own cannot say. The figure is floored, never rounded up, so the bar never promises room it has not got |
+| **Colour** | the pressure tier: **ink** under 75 % used · **amber** from 75 % · **vermilion** from 90 % used **or** below the alert threshold — whichever is worse. **Only the fill carries it**: the track stays neutral ink and the digits stay the menu bar's own label colour, so the title reads on a light bar, a dark bar or a blue wallpaper |
 
 **Disk** is the same two channels squeezed into a glyph and nothing else: a 16 pt drive
 silhouette (15 × 11 pt) that is the whole volume, filled from the bottom like a fuel tank
@@ -68,9 +69,9 @@ still reads as a disk — and under pressure the outline takes the tier's hue to
 whole glyph shifts.
 
 Amber is the one deliberate exception to the theme's single-accent rule, and it exists only
-in the menu bar: at these sizes there is no weight or opacity to carry a second signal, and
-the bar sits on a wallpaper rather than the ledger's paper. Inside the window the rule is
-unchanged — vermilion is still the only colour.
+in the menu bar, only inside the fill: at these sizes there is no weight or opacity to carry
+a second signal, and the bar sits on a wallpaper rather than the ledger's paper. Inside the
+window the rule is unchanged — vermilion is still the only colour.
 
 Because the glyph styles cannot carry digits, the exact numbers live where a glyph can point:
 
@@ -80,14 +81,14 @@ Because the glyph styles cannot carry digits, the exact numbers live where a gly
 
 The fill and the colour are recomputed on every poll (60 s, Settings → Poll interval), but
 the status item is only touched when something the eye can see actually changes — the style,
-the tier, the rounded percentage, and for the bar the free-space figure it prints. A poll
-that moves the needle by a fifth of a point leaves the item alone, so it never flickers.
+the tier, the rounded percentage, and for the bar the whole-gigabyte figure it prints. A poll
+that moves the needle inside one gigabyte leaves the item alone, so it never flickers.
 
 **Settings → Menu bar** switches the item between four styles:
 
 | Style | Shows |
 | --- | --- |
-| **Bar** (default) | the fill bar plus `312.0 GB free` |
+| **Bar** (default) | the fill bar plus `41 GB` |
 | **Disk** | the 16 pt cylinder above — fill = used capacity, colour = pressure, no digits |
 | **Text** | `39.5 GB free` in monospaced text — what the app shipped with |
 | **Percent** | `92%`, in the same tier colours |
@@ -454,7 +455,7 @@ Sources/StorageWatch/
     HistoryTab.swift              read-only run log + the free-space trend line: header, disclosing
                                   ledger rows, log footer
     Screenshot.swift              offscreen renderer behind --screenshot (both appearances)
-Tests/StorageWatchTests/          139 tests
+Tests/StorageWatchTests/          142 tests
 ```
 
 The GUI and `--dump-json` call the same services, so the headless output is a faithful
@@ -514,14 +515,17 @@ view of what the window shows.
   nothing clipped at the box edge),
   and the `menuBarStyle` settings key round-tripping, defaulting to the bar, decoding the
   ring builds' `"ring"` and tolerating a blob written before it existed — while a style a
-  user did pick always beats the default. The `Bar` style is checked the same way: its 28 × 8
-  geometry (hairline inset from the box, fill band inset again, nub fitting the band), its
-  left-to-right fill mapping sharing the cylinder's fraction function and its 2 pt minimum,
-  the track and digits taking the tier's hue only at vermilion, the free-space title in the
-  menu font, the redraw gate also moving with the figure it prints, and a second contact
-  sheet — 6 fractions × 3 tiers × 2 appearances in `.build/bar-check/` — asserted pixel by
-  pixel (the nub visible at 2 %, 50 % measured as half the band, the track shifting only
-  under alert, nothing clipped at the box edge).
+  user did pick always beats the default. The `Bar` style is checked the same way: its slim
+  18 × 6 geometry (hairline inset from the box, fill inset to the hairline's centreline, nub
+  fitting the band), its left-to-right fill mapping sharing the cylinder's fraction function
+  and its 1.5 pt minimum, the whole title's width math (glyph + `41 GB` landing at 55–60 pt,
+  under half what it was), the integer figure itself (floored, unit ladder intact), the track
+  and digits staying neutral at every tier, the free-space title in the menu font, the redraw
+  gate also moving with the figure it prints, and a second contact sheet — 6 fractions ×
+  3 tiers × 2 appearances plus a mid-blue title composite per appearance, in
+  `.build/bar-check/` — asserted pixel by pixel (the nub visible at 2 %, 50 % measured as half
+  the band, the track never taking the tier's hue, the digits over blue never taking it
+  either, nothing clipped at the box edge).
 - **TrashRowTests** — the Clean header's Trash line: a measured Trash printing its size with
   one `Open` action, a refusal printing `no access` with `Grant…` and the right System
   Settings pane, an empty (or absent) Trash printing `empty` with no action at all, and the

@@ -107,4 +107,17 @@ enum ByteFormat {
     static func compact(_ bytes: Int64) -> String {
         string(bytes)
     }
+
+    /// "41 GB" style — the same unit ladder as `string(_:)` with the decimals dropped, for
+    /// places where a glance is enough (the menu-bar bar). The figure is floored, never
+    /// rounded up: a meter about free space must not promise room it has not got.
+    static func wholeString(_ bytes: Int64) -> String {
+        if bytes < 0 { return "0 B" }
+        if bytes < 1_000 { return "\(bytes) B" }
+        for (i, unit) in units.enumerated() {
+            let step = decimal[i]
+            if bytes >= step { return "\(bytes / step) \(unit)" }
+        }
+        return "\(bytes) B"
+    }
 }

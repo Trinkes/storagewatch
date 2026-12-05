@@ -144,14 +144,15 @@ final class AppModel {
         MenuBarGauge.percentTitle(free: disk.freeBytes, total: disk.totalBytes)
     }
 
-    /// ` 312 GB free` — the text the `Bar` style puts beside the glyph.
+    /// ` 41 GB` — the text the `Bar` style puts beside the glyph.
     var menuBarBarText: String {
         MenuBarGauge.barText(free: disk.freeBytes)
     }
 
-    /// The `Bar` title: the free-space figure in the tier's colour.
+    /// The `Bar` title: the free-space figure in the menu bar's own label colour — the tier
+    /// lives in the fill alone.
     var menuBarBarTitle: NSAttributedString {
-        MenuBarGauge.barTitle(free: disk.freeBytes, tier: menuBarTier)
+        MenuBarGauge.barTitle(free: disk.freeBytes)
     }
 
     /// Hover text with the exact figures, in every style.
@@ -173,7 +174,7 @@ final class AppModel {
             style: settings.menuBarStyle,
             tier: menuBarTier,
             percent: MenuBarGauge.usedPercent(free: disk.freeBytes, total: disk.totalBytes),
-            freeText: ByteFormat.string(disk.freeBytes)
+            freeText: MenuBarGauge.barFigure(free: disk.freeBytes)
         )
     }
 

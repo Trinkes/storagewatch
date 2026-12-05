@@ -803,19 +803,23 @@ struct MenuBarGaugeTests {
     /// The fractions the bar sheet covers: 0 / 5 / 25 / 50 / 75 / 100 % used.
     private static let barFractions = [0.0, 0.05, 0.25, 0.5, 0.75, 1.0]
 
+    /// The free space the sheet prints: 41.5 GB, which the bar shows as `41 GB`.
+    private static let sheetFree: Int64 = 41_500_000_000
+
     /// The bar glyph's box, in points.
     private var barBounds: NSRect {
         NSRect(x: 0, y: 0, width: MenuBarGauge.barWidth, height: MenuBarGauge.barHeight)
     }
 
-    @Test("the bar is wider than tall, with a hairline track and a fill band inside it")
+    @Test("the bar is a slim 18 × 6 pt meter with a hairline track and a fill band inside it")
     func barGeometry() {
         let bounds = barBounds
         let track = MenuBarGauge.barTrackRect(in: bounds)
         let interior = MenuBarGauge.barFillRect(in: bounds)
 
-        // 28 × 8 pt — a meter, not an icon.
-        #expect(MenuBarGauge.barWidth == 28 && MenuBarGauge.barHeight == 8)
+        // 18 × 6 pt — slim on purpose: the digits beside it carry the detail, the meter only
+        // has to read as a proportion.
+        #expect(MenuBarGauge.barWidth == 18 && MenuBarGauge.barHeight == 6)
         #expect(MenuBarGauge.barWidth > MenuBarGauge.barHeight)
         // The 1 pt hairline is stroked on a centreline inset from the box, so the inked shape
         // never reaches the edge — the same discipline as the cylinder's silhouette.
@@ -828,20 +832,24 @@ struct MenuBarGaugeTests {
         #expect(inked.minY > bounds.minY && inked.maxY < bounds.maxY)
         #expect(MenuBarGauge.barTrack(in: bounds).bounds == track)
         #expect(MenuBarGauge.barPathCorner > 0)
-        // The fill sits 1.5 pt inside the box on every side — clear of the hairline's inner
-        // edge — so the track always reads as the whole capacity behind the ink.
-        #expect(MenuBarGauge.barFillInset == 1.5)
-        #expect(interior.width == 25 && interior.height == 5)
-        let hairlineInner = bounds.minX + MenuBarGauge.barAir + MenuBarGauge.barLineWidth
-        #expect(interior.minX >= hairlineInner)
-        #expect(interior.maxX <= bounds.maxX - MenuBarGauge.barAir - MenuBarGauge.barLineWidth)
+        // The fill is inset 1 pt on every side — to the hairline's centreline — and the track
+        // is stroked after it, so the hairline always reads as the whole capacity.
+        #expect(MenuBarGauge.barFillInset == 1)
+        #expect(interior == track)
+        #expect(interior.width == 16 && interior.height == 4)
+        // The fill's edge lands on the hairline's centreline, not past it: the stroke is laid
+        // over the seam, so the ink never squares off the track's ends.
+        #expect(interior.minX == track.minX && interior.maxX == track.maxX)
+        #expect(interior.minY == track.minY && interior.maxY == track.maxY)
+        #expect(interior.minX >= bounds.minX + MenuBarGauge.barAir)
+        #expect(interior.maxX <= bounds.maxX - MenuBarGauge.barAir)
         // The fill's corners nest inside the track's, and the nub fits in the band.
         #expect(MenuBarGauge.barFillCorner <= MenuBarGauge.barPathCorner)
-        #expect(MenuBarGauge.barMinFillWidth == 2)
+        #expect(MenuBarGauge.barMinFillWidth == 1.5)
         #expect(MenuBarGauge.barMinFillWidth < interior.width)
     }
 
-    @Test("the bar fills left to right, with a 2 pt nub for a share too small to see")
+    @Test("the bar fills left to right, with a 1.5 pt nub for a share too small to see")
     func barFillMapping() {
         let bounds = barBounds
         let interior = MenuBarGauge.barFillRect(in: bounds)
@@ -889,12 +897,63 @@ struct MenuBarGaugeTests {
         )
         #expect(image.accessibilityDescription?.contains("75% used") == true)
         #expect(image.accessibilityDescription?.contains(tier.label) == true)
-        // The bar's text is the figure the `Text` style prints, with the gap added.
-        #expect(MenuBarGauge.barText(free: free).trimmingCharacters(in: .whitespaces)
-            == ByteFormat.string(free) + " free")
+        // The bar's text is the whole-gigabyte figure with the separator gap added.
+        #expect(MenuBarGauge.barText(free: free) == " " + MenuBarGauge.barFigure(free: free))
+        #expect(MenuBarGauge.barText(free: free) == " 25 GB")
     }
 
-    @Test("the bar glyph is a 28 × 8 non-template image that paints its tier colour", arguments: [
+    @Test("the bar's figure is whole gigabytes, floored — never rounded up")
+    func barFigureIsInteger() {
+        // The feature pass's example: 41.5 GB free prints as `41 GB`.
+        #expect(MenuBarGauge.barFigure(free: 41_500_000_000) == "41 GB")
+        #expect(MenuBarGauge.barText(free: 41_500_000_000) == " 41 GB")
+        // Floored, not rounded: the meter must not promise room it has not got.
+        #expect(MenuBarGauge.barFigure(free: 41_499_999_999) == "41 GB")
+        #expect(MenuBarGauge.barFigure(free: 41_999_999_999) == "41 GB")
+        #expect(MenuBarGauge.barFigure(free: 42_000_000_000) == "42 GB")
+        // No "free" word, no decimals, no percent — the bar carries the used share, so the
+        // digits only ever say how much room is left.
+        let text = MenuBarGauge.barFigure(free: 41_500_000_000)
+        #expect(!text.lowercased().contains("free"))
+        #expect(!text.contains("."))
+        #expect(!text.contains("%"))
+        // The unit ladder still steps, so a nearly-full disk is not shown as `0 GB`.
+        #expect(MenuBarGauge.barFigure(free: 999_000_000) == "999 MB")
+        #expect(MenuBarGauge.barFigure(free: 512 * 1_000_000) == "512 MB")
+        #expect(MenuBarGauge.barFigure(free: 2_400_000_000_000) == "2 TB")
+        #expect(MenuBarGauge.barFigure(free: 0) == "0 B")
+        #expect(MenuBarGauge.barFigure(free: -1) == "0 B")
+        // It is ByteFormat's own integer figure, so it can never disagree with the app's other
+        // byte strings — and the precise figure the tooltip uses is untouched.
+        #expect(ByteFormat.wholeString(41_500_000_000) == "41 GB")
+        #expect(ByteFormat.string(41_500_000_000) == "41.5 GB")
+    }
+
+    @Test("the whole title is the glyph plus `41 GB` — about half the width it was")
+    @MainActor
+    func barTitleWidthMath() {
+        let free: Int64 = 41_500_000_000
+        let digits = NSAttributedString(
+            string: MenuBarGauge.barFigure(free: free),
+            attributes: [.font: MenuBarGauge.menuFont]
+        ).size().width
+        // The target the pass asked for: an ~18 pt glyph plus `41 GB` lands at 55–60 pt.
+        #expect(MenuBarGauge.barWidth + digits >= 55)
+        #expect(MenuBarGauge.barWidth + digits <= 60)
+        // With the separator gap the drawn title is still under 70 pt — and less than half
+        // the v1 composition (28 pt glyph + ` 312.0 GB free`).
+        let whole = MenuBarGauge.barTitleWidth(free: free)
+        #expect(whole < 70)
+        let before = 28 + NSAttributedString(
+            string: " 312.0 GB free",
+            attributes: [.font: MenuBarGauge.menuFont]
+        ).size().width
+        #expect(whole * 2 < before)
+        // A three-digit figure costs one more character, not the layout.
+        #expect(MenuBarGauge.barTitleWidth(free: 999_000_000_000) < 78)
+    }
+
+    @Test("the bar glyph is an 18 × 6 non-template image that paints its tier colour", arguments: [
         GaugeTier.calm, .busy, .alert,
     ])
     @MainActor
@@ -908,73 +967,102 @@ struct MenuBarGaugeTests {
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let want = try #require(srgb(tier.arcColor, in: name))
             let rep = try renderBar(fraction: 0.75, tier: tier, in: name, scale: 2)
-            #expect(barPainted(rep) > 200, "\(tier) must cover pixels of the bar in \(name.rawValue)")
-            // Three quarters of the band is ink in the tier's own colour; the rest is not.
-            #expect(barInk(rep, x: 10, y: 4, want: want, scale: 2), "\(tier) at 75% must be inked in \(name.rawValue)")
-            #expect(!barInk(rep, x: 24, y: 4, want: want, scale: 2), "\(tier) at 75% must stop short in \(name.rawValue)")
+            #expect(barPainted(rep) > 150, "\(tier) must cover pixels of the bar in \(name.rawValue)")
+            // Three quarters of a 16 pt band is 12 pt of ink in the tier's own colour; the
+            // rest of the band is not.
+            #expect(barInk(rep, x: 6, y: 3, want: want, scale: 2), "\(tier) at 75% must be inked in \(name.rawValue)")
+            #expect(barInk(rep, x: 12, y: 3, want: want, scale: 2), "\(tier) at 75% must fill to 12 pt in \(name.rawValue)")
+            #expect(!barInk(rep, x: 15, y: 3, want: want, scale: 2), "\(tier) at 75% must stop short in \(name.rawValue)")
         }
     }
 
-    @Test("the bar's track and digits stay quiet until vermilion takes the whole title", arguments: [
+    @Test("only the fill carries the tier: the track and the digits stay neutral", arguments: [
         GaugeTier.calm, .busy, .alert,
     ])
     @MainActor
     func barColours(tier: GaugeTier) throws {
         let bounds = barBounds
-        // Probed on the top hairline of an empty bar, where no fill can ever reach: the track
-        // takes the tier's own hue at alert and nowhere else.
-        let top = bounds.maxY - MenuBarGauge.barAir - MenuBarGauge.barLineWidth / 2
+        // The two neutral tokens take no tier argument at all, so there is no path from the
+        // pressure to the track or to the text.
+        #expect(srgb(MenuBarGauge.barTrackColor, in: .aqua) == srgb(MenuBarGauge.trackNS, in: .aqua))
+        #expect(srgb(MenuBarGauge.barTitleColor, in: .aqua) == srgb(NSColor.labelColor, in: .aqua))
+        #expect(srgb(MenuBarGauge.barTitleColor, in: .darkAqua) == srgb(NSColor.labelColor, in: .darkAqua))
+        // The track follows the menu bar, not the pressure.
+        #expect(srgb(MenuBarGauge.barTrackColor, in: .aqua) != srgb(MenuBarGauge.barTrackColor, in: .darkAqua))
+        // And neither neutral token is any pressure tier's hue.
         for name in [NSAppearance.Name.aqua, .darkAqua] {
-            let want = try #require(srgb(tier.arcColor, in: name))
-            let empty = try renderBar(fraction: 0, tier: tier, in: name, scale: 4)
-            #expect(barInk(empty, x: bounds.midX, y: top, want: want, scale: 4) == (tier == .alert),
-                "\(tier) must shift its track only at alert (\(name.rawValue))")
+            for hot in [GaugeTier.busy, .alert] {
+                #expect(srgb(MenuBarGauge.barTrackColor, in: name) != srgb(hot.arcColor, in: name))
+                #expect(srgb(MenuBarGauge.barTitleColor, in: name) != srgb(hot.arcColor, in: name))
+            }
         }
-        // The digits: the menu bar's own label colour, vermilion only under alert.
-        #expect(srgb(MenuBarGauge.barTitleColor(for: .calm), in: .aqua) == srgb(NSColor.labelColor, in: .aqua))
-        #expect(srgb(MenuBarGauge.barTitleColor(for: .busy), in: .aqua) == srgb(NSColor.labelColor, in: .aqua))
-        #expect(srgb(MenuBarGauge.barTitleColor(for: .alert), in: .darkAqua)
-            == srgb(GaugeTier.alert.arcColor, in: .darkAqua))
-        // The track at rest is the same secondary ink the cylinder uses, and it follows the bar.
-        #expect(srgb(MenuBarGauge.barTrackColor(for: .calm), in: .aqua) == srgb(MenuBarGauge.trackNS, in: .aqua))
-        #expect(srgb(MenuBarGauge.barTrackColor(for: .calm), in: .aqua)
-            != srgb(MenuBarGauge.barTrackColor(for: .calm), in: .darkAqua))
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            // Probed on the top hairline of an empty bar, where no fill can ever reach: the ink
+            // there is the neutral track at every tier — the hue shift that used to take the
+            // whole title at alert is gone.
+            let top = bounds.maxY - MenuBarGauge.barAir - MenuBarGauge.barLineWidth / 2
+            let track = try #require(srgb(MenuBarGauge.barTrackColor, in: name))
+            let empty = try renderBar(fraction: 0, tier: tier, in: name, scale: 4)
+            #expect(barPixel(empty, x: bounds.midX, y: top, is: track, scale: 4),
+                "\(tier) must keep the track neutral in \(name.rawValue)")
+            if tier != .calm {
+                #expect(!barInk(empty, x: bounds.midX, y: top, want: tier.arcColor, scale: 4),
+                    "\(tier) must not tint the track in \(name.rawValue)")
+            }
+            // The fill is where the tier lives: a full bar is the tier's own hue, opaque.
+            let full = try renderBar(fraction: 1, tier: tier, in: name, scale: 4)
+            #expect(barInk(full, x: bounds.midX, y: bounds.midY, want: try #require(srgb(tier.arcColor, in: name)), scale: 4),
+                "\(tier) must paint the fill in \(name.rawValue)")
+        }
+        // The digits: the menu bar's own label colour, whatever the glyph is doing.
+        let title = MenuBarGauge.barTitle(free: 41_500_000_000)
+        #expect(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            == MenuBarGauge.barTitleColor)
     }
 
-    @Test("the bar title is the free-space figure in the monospaced menu font")
+    @Test("the bar title is the whole-gigabyte figure in the menu bar's own label colour")
     @MainActor
     func barTitleString() {
-        let free: Int64 = 312_000_000_000
-        // ByteFormat's own figure, so the title can never disagree with the tooltip.
-        #expect(MenuBarGauge.barText(free: free) == " \(ByteFormat.string(free)) free")
-        #expect(MenuBarGauge.barText(free: free) == " 312.0 GB free")
-        let title = MenuBarGauge.barTitle(free: free, tier: .calm)
-        #expect(title.string == " 312.0 GB free")
+        let free: Int64 = 41_500_000_000
+        // ByteFormat's integer figure with the separator gap — no decimals, no "free" word.
+        #expect(MenuBarGauge.barText(free: free) == " 41 GB")
+        let title = MenuBarGauge.barTitle(free: free)
+        #expect(title.string == " 41 GB")
         #expect(title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont == MenuBarGauge.menuFont)
         #expect(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
-            == MenuBarGauge.barTitleColor(for: .calm))
-        // The alert title is the same string, tinted.
-        let hot = MenuBarGauge.barTitle(free: free, tier: .alert)
-        #expect(hot.string == title.string)
-        #expect(hot.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
-            == GaugeTier.alert.arcColor)
+            == NSColor.labelColor)
         // Free space only — the bar carries the used share, so the digits do not repeat it.
         #expect(!title.string.contains("%"))
+        #expect(!title.string.lowercased().contains("free"))
+        // What the title drops, the tooltip and the dropdown keep: the precise figures.
+        let total: Int64 = 460_000_000_000
+        #expect(MenuBarGauge.usedPercent(free: free, total: total) == 91)
+        #expect(MenuBarGauge.tooltip(free: free, total: total)
+            == "41.5 GB free · 91% used · click for StorageWatch")
+        #expect(MenuBarGauge.menuLine(free: free, total: total)
+            == "41.5 GB free of 460.0 GB · 91% used")
     }
 
-    @Test("the bar's redraw gate also moves with the figure it prints")
+    @Test("the bar's redraw gate moves with the whole-gigabyte figure it prints")
     func barSignature() {
-        let base = MenuBarGauge.signature(style: .bar, tier: .calm, percent: 37, freeText: "312.0 GB")
-        #expect(base == MenuBarGauge.signature(style: .bar, tier: .calm, percent: 37, freeText: "312.0 GB"))
-        // A tenth of a gigabyte moves the digits, so it has to move the item.
-        #expect(base != MenuBarGauge.signature(style: .bar, tier: .calm, percent: 37, freeText: "311.9 GB"))
-        #expect(base != MenuBarGauge.signature(style: .bar, tier: .busy, percent: 37, freeText: "312.0 GB"))
-        #expect(base != MenuBarGauge.signature(style: .bar, tier: .calm, percent: 38, freeText: "312.0 GB"))
+        let base = MenuBarGauge.signature(style: .bar, tier: .calm, percent: 9, freeText: "41 GB")
+        #expect(base == MenuBarGauge.signature(style: .bar, tier: .calm, percent: 9, freeText: "41 GB"))
+        // A gigabyte of drift changes what the title says, so it has to move the item.
+        #expect(base != MenuBarGauge.signature(style: .bar, tier: .calm, percent: 9, freeText: "40 GB"))
+        #expect(base != MenuBarGauge.signature(style: .bar, tier: .busy, percent: 9, freeText: "41 GB"))
+        #expect(base != MenuBarGauge.signature(style: .bar, tier: .calm, percent: 10, freeText: "41 GB"))
         // The styles without digits are gated exactly as they were.
-        #expect(MenuBarGauge.signature(style: .disk, tier: .calm, percent: 37)
-            == MenuBarGauge.signature(style: .disk, tier: .calm, percent: 37, freeText: "311.9 GB"))
-        #expect(MenuBarGauge.signature(style: .bar, tier: .calm, percent: 37, freeText: "312.0 GB")
-            != MenuBarGauge.signature(style: .disk, tier: .calm, percent: 37, freeText: "312.0 GB"))
+        #expect(MenuBarGauge.signature(style: .disk, tier: .calm, percent: 9)
+            == MenuBarGauge.signature(style: .disk, tier: .calm, percent: 9, freeText: "40 GB"))
+        #expect(MenuBarGauge.signature(style: .bar, tier: .calm, percent: 9, freeText: "41 GB")
+            != MenuBarGauge.signature(style: .disk, tier: .calm, percent: 9, freeText: "41 GB"))
+        // The gate is fed the figure the title prints, so sub-gigabyte noise stays invisible:
+        // the same text, so no redraw.
+        let free: Int64 = 41_500_000_000
+        #expect(MenuBarGauge.barFigure(free: free)
+            == MenuBarGauge.barFigure(free: free + 400_000_000))
+        #expect(MenuBarGauge.barFigure(free: free)
+            != MenuBarGauge.barFigure(free: free + 900_000_000))
     }
 
     // MARK: - Bar rendering helpers
@@ -993,7 +1081,7 @@ struct MenuBarGaugeTests {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0, bitsPerPixel: 0
         ))
-        // `scale` px for a 28 × 8 pt image: the menu bar asks for 2x, the sheet is drawn at 4x.
+        // `scale` px for an 18 × 6 pt image: the menu bar asks for 2x, the sheet is drawn at 4x.
         rep.size = NSSize(width: wide, height: high)
         let appearance = try #require(NSAppearance(named: appearanceName))
         let glyph = MenuBarGauge.barImage(fraction: fraction, tier: tier)
@@ -1021,7 +1109,7 @@ struct MenuBarGaugeTests {
 
     /// Tier-coloured pixels along the band's centre line, held clear of the hairline and of
     /// the track's rounded ends — ink that can only be the fill. This is what makes "0 % is an
-    /// empty track" checkable even when the alert tier paints the track in the tier's colour.
+    /// empty track" checkable: the neutral hairline never answers for the tier's hue.
     private func barBandInk(_ rep: NSBitmapImageRep, want: NSColor) -> Int {
         let interior = MenuBarGauge.barFillRect(in: barBounds)
         let low = interior.minX + 1
@@ -1063,8 +1151,99 @@ struct MenuBarGaugeTests {
         return inked
     }
 
-    /// The 6 × 3 grid of bar glyphs, with a strip underneath showing the whole title — glyph
-    /// and digits — at each tier.
+    /// True when the glyph point (x, y) carries `want`'s RGB whatever its alpha — which is how
+    /// the translucent neutral hairline is told apart from an opaque tier tint.
+    private func barPixel(_ rep: NSBitmapImageRep, x: CGFloat, y: CGFloat, is want: NSColor, scale: Int) -> Bool {
+        let col = Int(x * CGFloat(scale))
+        let row = rep.pixelsHigh - 1 - Int(y * CGFloat(scale))
+        guard col >= 0, col < rep.pixelsWide, row >= 0, row < rep.pixelsHigh,
+              let pixel = rep.colorAt(x: col, y: row), pixel.alphaComponent > 0.3,
+              let srgbPixel = pixel.usingColorSpace(.sRGB),
+              let srgbWant = want.usingColorSpace(.sRGB) else { return false }
+        var r = CGFloat(0), g = CGFloat(0), b = CGFloat(0), a = CGFloat(0)
+        var wr = CGFloat(0), wg = CGFloat(0), wb = CGFloat(0), wa = CGFloat(0)
+        srgbPixel.getRed(&r, green: &g, blue: &b, alpha: &a)
+        srgbWant.getRed(&wr, green: &wg, blue: &wb, alpha: &wa)
+        let tolerance: CGFloat = 8 / 255
+        return abs(r - wr) <= tolerance && abs(g - wg) <= tolerance && abs(b - wb) <= tolerance
+    }
+
+    /// The mid-blue the composite row is drawn over — a colourful wallpaper, not a menu bar.
+    private static let wallpaperBlue = NSColor(ledgerHex: 0x3E6FA8)
+
+    /// `front` composited onto an opaque `back` in sRGB: what a translucent ink such as the
+    /// label colour actually lands as on a coloured background.
+    private func blended(_ front: NSColor, over back: NSColor) -> NSColor? {
+        guard let f = front.usingColorSpace(.sRGB), let b = back.usingColorSpace(.sRGB) else { return nil }
+        let a = f.alphaComponent
+        return NSColor(
+            srgbRed: f.redComponent * a + b.redComponent * (1 - a),
+            green: f.greenComponent * a + b.greenComponent * (1 - a),
+            blue: f.blueComponent * a + b.blueComponent * (1 - a),
+            alpha: 1
+        )
+    }
+
+    /// Draws the whole `Bar` title — the glyph and the digits beside it, flush against it, as
+    /// the status item draws them — over an opaque `background` at `scale` pixels per point.
+    @MainActor
+    private func renderTitle(
+        free: Int64,
+        tier: GaugeTier,
+        fraction: Double = 0.62,
+        background: NSColor,
+        in appearanceName: NSAppearance.Name,
+        scale: Int
+    ) throws -> NSBitmapImageRep {
+        let title = MenuBarGauge.barTitle(free: free)
+        let textSize = title.size()
+        let wide = ceil(MenuBarGauge.barWidth + textSize.width)
+        let high = ceil(max(MenuBarGauge.barHeight, textSize.height))
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(wide) * scale, pixelsHigh: Int(high) * scale,
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        rep.size = NSSize(width: wide, height: high)
+        let appearance = try #require(NSAppearance(named: appearanceName))
+        let glyph = MenuBarGauge.barImage(fraction: fraction, tier: tier)
+        appearance.performAsCurrentDrawingAppearance {
+            guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            background.setFill()
+            NSBezierPath(rect: NSRect(x: 0, y: 0, width: wide, height: high)).fill()
+            glyph.draw(in: NSRect(
+                x: 0,
+                y: (high - MenuBarGauge.barHeight) / 2,
+                width: MenuBarGauge.barWidth,
+                height: MenuBarGauge.barHeight
+            ))
+            title.draw(at: NSPoint(x: MenuBarGauge.barWidth, y: (high - textSize.height) / 2))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return rep
+    }
+
+    /// Pixels of a rendered title that carry `want` at full opacity, from `fromX` rightwards —
+    /// so the digits can be counted separately from the glyph.
+    private func titleInk(_ rep: NSBitmapImageRep, want: NSColor, scale: Int, fromX: CGFloat = 0) -> Int {
+        guard let srgbWant = want.usingColorSpace(.sRGB) else { return 0 }
+        let low = max(0, Int(fromX * CGFloat(scale)))
+        var count = 0
+        for row in 0..<rep.pixelsHigh {
+            for col in low..<rep.pixelsWide {
+                if let pixel = rep.colorAt(x: col, y: row), isTierInk(pixel, srgbWant) { count += 1 }
+            }
+        }
+        return count
+    }
+
+    /// The 6 × 3 grid of bar glyphs, a strip underneath showing the whole title — glyph and
+    /// digits — at each tier, and one row composited over a mid-blue background.
     @MainActor
     private func barGrid(variant: SheetVariant) throws -> NSBitmapImageRep {
         let cell = NSSize(width: MenuBarGauge.barWidth * 4, height: MenuBarGauge.barHeight * 4)
@@ -1073,13 +1252,14 @@ struct MenuBarGaugeTests {
         let rowLabel: CGFloat = 96
         let labelRow: CGFloat = 26
         let titleRow: CGFloat = 30
+        let blueRow: CGFloat = 52
         let pad: CGFloat = 16
         let cols = CGFloat(Self.barFractions.count)
         let rows = CGFloat(Self.sheetTiers.count)
         let gridHeight = rows * cell.height + (rows - 1) * gap
         let titles = rows * titleRow
         let width = pad + rowLabel + cols * cell.width + (cols - 1) * gap + pad
-        let height = pad + gridHeight + labelRow + gap + heading + titles + pad
+        let height = pad + gridHeight + labelRow + gap + heading + titles + gap + heading + blueRow + pad
         let oversample: CGFloat = 2
         let rep = try #require(NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -1114,33 +1294,53 @@ struct MenuBarGaugeTests {
                 let x = pad + rowLabel + CGFloat(col) * (cell.width + gap)
                 drawLabel("\(Int(fraction * 100))%", at: NSPoint(x: x, y: labels), color: ink, centeredIn: cell.width)
             }
-            // The whole title at each tier: the glyph at 2× with the digits beside it, so the
-            // vermilion shift is visible in the sheet and not only in the pure function.
+            // The whole title at each tier: the glyph at 2× with the digits flush beside it,
+            // exactly as the status item composes them. Only the fill moves hue down the
+            // rows — the track and the digits are the same ink in all three.
             let stripTop = labels - gap - heading
-            drawLabel("whole title @2x", at: NSPoint(x: pad, y: stripTop + 4), color: ink)
+            drawLabel("whole title (glyph 2×)", at: NSPoint(x: pad, y: stripTop + 4), color: ink)
             for (row, tier) in Self.sheetTiers.enumerated() {
                 let y = stripTop - (CGFloat(row) + 1) * titleRow
                 drawLabel(tierName(tier), at: NSPoint(x: pad, y: y + titleRow / 2 - 7), color: ink)
-                let glyphY = y + (titleRow - MenuBarGauge.barHeight * 2) / 2
-                MenuBarGauge.barImage(fraction: 0.62, tier: tier).draw(in: NSRect(
-                    x: pad + rowLabel,
-                    y: glyphY,
-                    width: MenuBarGauge.barWidth * 2,
-                    height: MenuBarGauge.barHeight * 2
-                ))
-                MenuBarGauge.barTitle(free: 312_000_000_000, tier: tier)
-                    .draw(at: NSPoint(x: pad + rowLabel + MenuBarGauge.barWidth * 2 + 8, y: y + titleRow / 2 - 9))
+                drawTitle(tier: tier, at: pad + rowLabel, midY: y + titleRow / 2)
+            }
+            // One row composited over a mid-blue background — the wallpaper case the pass was
+            // written for: the digits stay the menu bar's own label colour at every tier, so
+            // the only thing that changes down the row is the fill inside the glyph.
+            let blueTop = stripTop - titles - gap - heading
+            drawLabel("on mid-blue (neutral text)", at: NSPoint(x: pad, y: blueTop + 4), color: ink)
+            let strip = NSRect(x: pad, y: blueTop - blueRow, width: width - 2 * pad, height: blueRow)
+            Self.wallpaperBlue.setFill()
+            NSBezierPath(roundedRect: strip, xRadius: 4, yRadius: 4).fill()
+            let slot = (strip.width - 32) / 3
+            for (col, tier) in Self.sheetTiers.enumerated() {
+                let x = strip.minX + 16 + CGFloat(col) * slot
+                drawLabel(tierName(tier), at: NSPoint(x: x, y: strip.maxY - 16), color: ink)
+                drawTitle(tier: tier, at: x, midY: strip.minY + 15)
             }
             NSGraphicsContext.restoreGraphicsState()
         }
         return rep
     }
 
+    /// Draws the whole `Bar` title at a sheet position: the glyph at 2× and the digits flush
+    /// against it, both centred on `midY` the way the status item centres them in the bar.
+    @MainActor
+    private func drawTitle(tier: GaugeTier, at x: CGFloat, midY: CGFloat) {
+        let glyph = NSSize(width: MenuBarGauge.barWidth * 2, height: MenuBarGauge.barHeight * 2)
+        MenuBarGauge.barImage(fraction: 0.62, tier: tier).draw(in: NSRect(
+            x: x, y: midY - glyph.height / 2, width: glyph.width, height: glyph.height
+        ))
+        let title = MenuBarGauge.barTitle(free: Self.sheetFree)
+        title.draw(at: NSPoint(x: x + glyph.width, y: midY - title.size().height / 2))
+    }
+
     /// The visual check the feature pass asked for: 6 fractions × 3 tiers × 2 menu-bar
-    /// appearances, written to `.build/bar-check/` as one PNG each plus a contact sheet per
-    /// appearance, and asserted pixel by pixel so "the nub is visible, half is half, the tier
-    /// shift is obvious, nothing clips" is a fact rather than an impression.
-    @Test("the bar contact sheet: nub visible, half is half, tier shift obvious, nothing clips")
+    /// appearances plus a mid-blue title composite per appearance, written to
+    /// `.build/bar-check/` as one PNG each plus a contact sheet per appearance, and asserted
+    /// pixel by pixel so "the nub is visible, half is half, the track and the digits stay
+    /// neutral, nothing clips" is a fact rather than an impression.
+    @Test("the bar contact sheet: nub visible, half is half, track and digits neutral, nothing clips")
     @MainActor
     func barContactSheet() throws {
         let scale = 4
@@ -1177,17 +1377,19 @@ struct MenuBarGaugeTests {
                     painted.append(barPainted(rep))
 
                     // On the band's centre line, ink can only be the fill — the hairline is
-                    // held clear of it, so this reads even when the alert tier paints the
-                    // track vermilion.
+                    // held clear of it, and it never takes the tier's hue anyway.
                     let band = barBandInk(rep, want: want)
                     #expect((band > 0) == (width > 0),
                         "\(tier) at \(fraction) must \(width == 0 ? "be an empty track" : "show ink") in \(variant.name)")
                     guard width > 0 else { continue }
 
                     // The ink reaches the width the pure function promised, and stops there.
+                    // The last probe stays inside the hairline's inner edge: at 100 % the fill
+                    // ends under the stroke, which is drawn on top of it.
+                    let hairlineInner = bounds.maxX - MenuBarGauge.barAir - MenuBarGauge.barLineWidth
                     #expect(barInk(rep, x: interior.minX + min(width, 1), y: interior.midY, want: want, scale: scale),
                         "\(tier) at \(fraction) has no ink at its left end in \(variant.name)")
-                    #expect(barInk(rep, x: interior.minX + width - 0.4, y: interior.midY, want: want, scale: scale),
+                    #expect(barInk(rep, x: min(interior.minX + width - 0.4, hairlineInner - 0.1), y: interior.midY, want: want, scale: scale),
                         "\(tier) at \(fraction) stops short of \(width) pt in \(variant.name)")
                     let past = interior.minX + width + 1
                     if past < interior.maxX {
@@ -1217,12 +1419,45 @@ struct MenuBarGaugeTests {
                 #expect(abs(widths[3] - interior.width / 2) < 0.001,
                     "50 % must read as half-full in \(variant.name)")
 
-                // The tier shift is obvious on the track itself, not just on the fill: only
-                // vermilion takes the hairline — and with it, the whole title.
+                // The track never shifts hue: probed on the top hairline of an empty bar,
+                // where no fill can reach, the ink is the neutral track at every tier.
                 let empty = try renderBar(fraction: 0, tier: tier, in: variant.appearance, scale: scale)
                 let top = bounds.maxY - MenuBarGauge.barAir - MenuBarGauge.barLineWidth / 2
-                #expect(barInk(empty, x: bounds.midX, y: top, want: want, scale: scale) == (tier == .alert),
-                    "\(tier) must not shift the track in \(variant.name)")
+                let neutral = try #require(srgb(MenuBarGauge.barTrackColor, in: variant.appearance))
+                #expect(barPixel(empty, x: bounds.midX, y: top, is: neutral, scale: scale),
+                    "\(tier) must leave the track neutral in \(variant.name)")
+                if tier != .calm {
+                    #expect(!barInk(empty, x: bounds.midX, y: top, want: want, scale: scale),
+                        "\(tier) must not tint the track in \(variant.name)")
+                }
+            }
+
+            // The composite the pass asked for: the whole title over a mid-blue background, at
+            // every tier. The digits are the label colour composited onto the blue — never the
+            // tier's hue — and the fill inside the glyph is where the pressure shows.
+            let blue = Self.wallpaperBlue
+            let digits = try #require(blended(srgb(MenuBarGauge.barTitleColor, in: variant.appearance) ?? .labelColor, over: blue))
+            for tier in Self.sheetTiers {
+                let rep = try renderTitle(
+                    free: Self.sheetFree, tier: tier, background: blue,
+                    in: variant.appearance, scale: scale
+                )
+                let url = out.appendingPathComponent("\(variant.name)-title-\(tier.label).png")
+                try write(rep, to: url)
+                written.append(url)
+
+                // The digits are drawn, in the neutral ink, at every tier…
+                #expect(titleInk(rep, want: digits, scale: scale, fromX: MenuBarGauge.barWidth) > 100,
+                    "\(tier) in \(variant.name): the digits must be the label colour over blue")
+                // …and nowhere to the right of the glyph is there a pixel of the tier's hue.
+                if tier != .calm {
+                    #expect(titleInk(rep, want: try #require(srgb(tier.arcColor, in: variant.appearance)), scale: scale, fromX: MenuBarGauge.barWidth) == 0,
+                        "\(tier) in \(variant.name): the digits must never take the tier colour")
+                }
+                // The hue went where it belongs: inside the glyph, in the fill.
+                #expect(titleInk(rep, want: try #require(srgb(tier.arcColor, in: variant.appearance)), scale: scale, fromX: 0)
+                    > titleInk(rep, want: try #require(srgb(tier.arcColor, in: variant.appearance)), scale: scale, fromX: MenuBarGauge.barWidth),
+                    "\(tier) in \(variant.name): the fill must carry the tier, not the text")
             }
 
             let sheet = try barGrid(variant: variant)
@@ -1231,7 +1466,8 @@ struct MenuBarGaugeTests {
             written.append(url)
         }
 
-        #expect(written.count == Self.sheetVariants.count * (Self.sheetTiers.count * Self.barFractions.count + 1))
+        #expect(written.count == Self.sheetVariants.count
+            * (Self.sheetTiers.count * (Self.barFractions.count + 1) + 1))
         for url in written {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             let size = try #require(attributes[.size] as? Int)
