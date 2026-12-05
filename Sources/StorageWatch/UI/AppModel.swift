@@ -149,6 +149,17 @@ final class AppModel {
         MenuBarGauge.barText(free: disk.freeBytes)
     }
 
+    /// `41 GB` — the whole text the `Compact` style prints.
+    var menuBarCompactFigure: String {
+        MenuBarGauge.compactFigure(free: disk.freeBytes)
+    }
+
+    /// The `Compact` title: the free-space figure at the menu bar's own text size, in its own
+    /// label colour until the alert tier turns the whole line vermilion.
+    var menuBarCompactTitle: NSAttributedString {
+        MenuBarGauge.compactTitle(free: disk.freeBytes, tier: menuBarTier)
+    }
+
     /// The `Bar` title: the free-space figure in the menu bar's own label colour — the tier
     /// lives in the fill alone.
     var menuBarBarTitle: NSAttributedString {
@@ -160,6 +171,7 @@ final class AppModel {
     /// text that style puts on screen.
     var menuBarFreeText: String {
         switch settings.menuBarStyle {
+        case .compact: MenuBarGauge.compactFigure(free: disk.freeBytes)
         case .stack: MenuBarGauge.stackFigure(free: disk.freeBytes)
         case .bar: MenuBarGauge.barFigure(free: disk.freeBytes)
         case .disk, .text, .percent: ""

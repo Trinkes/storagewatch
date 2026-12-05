@@ -42,8 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        // Terminal Ledger: the text styles are monospaced; the stack, the bar and the disk are
-        // drawn images.
+        // Terminal Ledger: the text styles are monospaced (the compact title brings its own
+        // font, which is the same one); the stack, the bar and the disk are drawn images.
         item.button?.font = MenuBarGauge.menuFont
         menu.delegate = self
         menu.autoenablesItems = false
@@ -53,14 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Pushes the current disk state and style at the button.
     ///
-    /// The stack is the default: the free-space figure in whole gigabytes drawn big over
-    /// `GB free` drawn small, both in one image so they cannot drift. The figure keeps the
-    /// menu bar's own label colour at every tier and only the caption takes the pressure's
-    /// hue, so the pair reads on a light bar, a dark bar or a blue wallpaper. The `Bar` style
-    /// is a slim 18 × 6 pt track whose fill is used capacity and whose colour is the tier,
-    /// next to the same figure in whole gigabytes; the track and its digits stay neutral. Every
-    /// style shares the tooltip, and the styles whose glyph carries no digits also get the
-    /// figures in the first line of the menu.
+    /// The compact title is the default: the free-space figure in whole gigabytes with its unit
+    /// attached (`41 GB`), drawn as the button's own text at the menu bar's own size and label
+    /// colour, so it reads on a light bar, a dark bar or a blue wallpaper; only the alert tier
+    /// moves it, and then the whole line goes vermilion. The `Stack` style is the two-line
+    /// version of the same figure — the number big over `GB free` small, both in one image so
+    /// they cannot drift, with the pressure on the caption. The `Bar` style is a slim 18 × 6 pt
+    /// track whose fill is used capacity and whose colour is the tier, next to the same figure
+    /// in whole gigabytes; the track and its digits stay neutral. Every style shares the tooltip,
+    /// and the styles whose glyph carries no digits also get the figures in the first line of the
+    /// menu.
     private func applyMenuBar(force: Bool = false) {
         guard let button = statusItem?.button else { return }
         let signature = model.menuBarSignature
@@ -69,6 +71,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         button.toolTip = model.menuBarTooltip
         switch model.settings.menuBarStyle {
+        case .compact:
+            // One line of the bar's own text, no image: the system places it like any other
+            // menu-bar title, so the size and the baseline are never the app's problem.
+            button.image = nil
+            button.imagePosition = .noImage
+            button.attributedTitle = model.menuBarCompactTitle
         case .stack:
             // Both lines are one image: the figure is what the eye lands on, the caption says
             // what it is counting and carries the pressure. Nothing is drawn beside it, so the

@@ -9,16 +9,19 @@ import Foundation
 // the tier, the fill mapping and the strings — so they are unit-testable without a status
 // item, and `AppDelegate` only pushes values at the button.
 //
-// The default style, `Stack`, spends the status bar's whole thickness on the number: the
-// free-space figure in whole gigabytes drawn big, and the unit it belongs to — `GB free` —
-// drawn small underneath. The big line is always the menu bar's own label colour, so it reads
-// on a light bar, a dark bar and a blue wallpaper alike; only the small line takes a hue, and
-// only at the two pressure tiers. The next style down, `Bar`, is the classic RAM monitor: a
-// slim 18 × 6 pt track filled from the left with the used share, next to the free-space figure
-// in whole gigabytes (` 41 GB`). The cylinder that replaced the ring — a 16 pt hard-drive
-// silhouette that fills from the bottom like a fuel tank — is still there as the `Disk`
-// style. Where a glyph carries no digits, the exact figures live in the two places it cannot
-// reach: the tooltip and the first line of the dropdown, which every style shares.
+// The default style, `Compact`, is not drawn at all: it is one line of the menu bar's own
+// text — the free-space figure in whole gigabytes with its unit attached, `41 GB` — at the
+// size the bar uses for everything else, in the bar's own label colour. It spends no glyph and
+// no smaller type on the message, because the legible thing in a real menu bar is a
+// normal-sized line of text; the only hue it ever takes is vermilion, and only at the alert
+// tier. The next style down, `Stack`, is the two-line version of the same figure: the number
+// drawn big and the unit it belongs to — `GB free` — drawn small underneath, with the pressure
+// on the small line. The `Bar` style is the classic RAM monitor: a slim 18 × 6 pt track filled
+// from the left with the used share, next to the free-space figure in whole gigabytes
+// (` 41 GB`). The cylinder that replaced the ring — a 16 pt hard-drive silhouette that fills
+// from the bottom like a fuel tank — is still there as the `Disk` style. Where a glyph carries
+// no digits, the exact figures live in the two places it cannot reach: the tooltip and the first
+// line of the dropdown, which every style shares.
 
 /// Pressure tier of the gauge — a pure function of free bytes, total bytes and the alert
 /// threshold (see `MenuBarGauge.tier`).
@@ -31,7 +34,8 @@ enum GaugeTier: Sendable, Equatable {
     case alert
 
     /// The fill colour — and the outline colour of the cylinder, and the caption colour of the
-    /// stack, at the two pressure tiers.
+    /// stack, at the two pressure tiers. The `Compact` style ignores it for amber: a whole line
+    /// of tinted text is what that style exists to avoid, so it takes only the alert hue.
     ///
     /// Amber is a deliberate menu-bar-only exception to the theme's one-accent rule
     /// (DESIGN.md): the glyph has no weight or opacity to fall back on at 16 pt, so the
@@ -274,6 +278,26 @@ enum MenuBarGauge {
         ) + stackAir * 2)
     }
 
+    // MARK: Compact geometry
+    //
+    // The `Compact` style is not drawn at all: it is the status item's own title — one line of
+    // the menu font at the size the menu bar uses for everything else — so the system places it
+    // on the bar's baseline like any other menu-bar text. The only geometry here is the width
+    // the title measures, which is the whole claim the style makes on the bar's room.
+
+    /// The face of the compact title: the menu bar's own monospaced face at the menu bar's own
+    /// size. There is deliberately no second size — the illegible thing about the stack was the
+    /// 7 pt line, and a style that is one line has nothing small left to shrink.
+    static var compactFont: NSFont { menuFont }
+
+    /// Width of the compact title in points, for one figure: the advance of the text itself, in
+    /// the menu font. The status item adds its own padding on top of this.
+    static func compactWidth(free: Int64) -> CGFloat {
+        NSAttributedString(string: compactFigure(free: free), attributes: [
+            .font: compactFont,
+        ]).size().width
+    }
+
     // MARK: Colours
 
     /// The middle tier: ochre amber, dark enough to hold AA on a light menu bar and lifted
@@ -328,6 +352,22 @@ enum MenuBarGauge {
         switch tier {
         case .calm: stackCaptionInk
         case .busy, .alert: tier.arcColor
+        }
+    }
+
+    /// The compact title's ink: the menu bar's own label colour at the ink and amber tiers,
+    /// vermilion only at alert.
+    ///
+    /// Amber is left out on purpose. The middle tier is a warning rather than an emergency, and a
+    /// hue across a whole line of text is exactly the orange-on-blue title that stopped being
+    /// readable on a colourful wallpaper: label colour is the one ink guaranteed to read on a
+    /// light bar, a dark bar and a saturated one alike. Vermilion is kept, because at the alert
+    /// tier the text is the only channel the style has — the pressure has to be said somehow,
+    /// and it is said once, across the whole title, never on part of it.
+    static func compactColor(for tier: GaugeTier) -> NSColor {
+        switch tier {
+        case .calm, .busy: NSColor.labelColor
+        case .alert: Ledger.accentNS
         }
     }
 
@@ -428,6 +468,15 @@ enum MenuBarGauge {
     /// words whatever the figure above it says.
     static let stackCaption = "GB free"
 
+    /// `41 GB` — the whole `Compact` title: the same integer figure the `Bar` style prints beside
+    /// its glyph, with the unit attached, because there is no second line to carry it. Reuse is
+    /// the point: one formatting rule for every whole-gigabyte readout in the app, floored and
+    /// never rounded up, so the two styles can never disagree about what 41.9 GB free is called.
+    /// The exact figure stays in the tooltip and the dropdown.
+    static func compactFigure(free: Int64) -> String {
+        barFigure(free: free)
+    }
+
     /// The figures the glyph cannot carry: `91% used` beside `41.5 GB free`.
     static func numbers(free: Int64, total: Int64) -> String {
         "\(ByteFormat.string(free)) free · \(usedPercent(free: free, total: total))% used"
@@ -448,13 +497,13 @@ enum MenuBarGauge {
     /// item is only touched when the style, the tier or the rounded percent moves — which
     /// is what keeps a 60 s poll from flickering the glyph.
     ///
-    /// `Bar` and `Stack` also carry the free-space figure, so for those styles the figure is
-    /// part of the signature: a poll that changes what the title says is a meaningful change.
-    /// It is the figure the title actually prints — whole gigabytes — so a poll that moves the
-    /// needle inside one gigabyte leaves the item alone.
+    /// `Compact`, `Bar` and `Stack` also carry the free-space figure, so for those styles the
+    /// figure is part of the signature: a poll that changes what the title says is a meaningful
+    /// change. It is the figure the title actually prints — whole gigabytes — so a poll that
+    /// moves the needle inside one gigabyte leaves the item alone.
     static func signature(style: MenuBarStyle, tier: GaugeTier, percent: Int, freeText: String = "") -> String {
         var parts = [style.rawValue, tier.label, String(percent)]
-        if style == .bar || style == .stack { parts.append(freeText) }
+        if style == .compact || style == .bar || style == .stack { parts.append(freeText) }
         return parts.joined(separator: "-")
     }
 
@@ -501,6 +550,17 @@ enum MenuBarGauge {
         barWidth + NSAttributedString(string: barText(free: free), attributes: [
             .font: menuFont,
         ]).size().width
+    }
+
+    /// The `Compact` title: the integer figure and its unit as one line of the menu font, in the
+    /// ink the tier rule allows — the bar's own label colour until the alert tier puts vermilion
+    /// across the whole thing. The status item draws it as text, not as an image, so the system
+    /// does the vertical centring and the font is exactly the bar's own.
+    static func compactTitle(free: Int64, tier: GaugeTier) -> NSAttributedString {
+        NSAttributedString(string: compactFigure(free: free), attributes: [
+            .font: compactFont,
+            .foregroundColor: compactColor(for: tier),
+        ])
     }
 
     /// The `Stack` title: both lines in one image, so the status item draws the pair as a

@@ -449,8 +449,8 @@ struct MenuBarGaugeTests {
         defer { suite.removePersistentDomain(forName: suiteName) }
 
         let store = SettingsStore(defaults: suite)
-        // A scratch suite has no stored preference, so the default style is the stack.
-        #expect(store.settings.menuBarStyle == .stack)
+        // A scratch suite has no stored preference, so the default style is the compact line.
+        #expect(store.settings.menuBarStyle == .compact)
         store.update { settings in settings.menuBarStyle = .percent }
         #expect(SettingsStore(defaults: suite).settings.menuBarStyle == .percent)
         store.update { settings in settings.menuBarStyle = .text }
@@ -460,24 +460,26 @@ struct MenuBarGaugeTests {
         #expect(reloaded.settings.alertThresholdBytes == AppSettings.default.alertThresholdBytes)
     }
 
-    @Test("the style key is short, stable and defaults to the stack")
+    @Test("the style key is short, stable and defaults to the compact line")
     func styleKey() throws {
-        #expect(MenuBarStyle.default == .stack)
+        #expect(MenuBarStyle.default == .compact)
+        #expect(MenuBarStyle.compact.rawValue == "compact")
         #expect(MenuBarStyle.stack.rawValue == "stack")
         #expect(MenuBarStyle.bar.rawValue == "bar")
         #expect(MenuBarStyle.disk.rawValue == "disk")
         #expect(MenuBarStyle.text.rawValue == "text")
         #expect(MenuBarStyle.percent.rawValue == "percent")
-        #expect(MenuBarStyle.ordered == [.stack, .bar, .disk, .text, .percent])
-        #expect(MenuBarStyle.allCases.count == 5)
+        #expect(MenuBarStyle.ordered == [.compact, .stack, .bar, .disk, .text, .percent])
+        #expect(MenuBarStyle.allCases.count == 6)
+        #expect(MenuBarStyle.compact.label == "Compact")
         #expect(MenuBarStyle.stack.label == "Stack")
         #expect(MenuBarStyle.bar.label == "Bar")
         #expect(MenuBarStyle.disk.label == "Disk")
         #expect(MenuBarStyle.text.label == "Text")
         #expect(MenuBarStyle.percent.label == "Percent")
 
-        // A settings blob from before the gauge existed has no key at all: the stack is what
-        // such a user gets — nobody who chose a style is moved off it — and so does
+        // A settings blob from before the gauge existed has no key at all: the compact line is
+        // what such a user gets — nobody who chose a style is moved off it — and so does
         // everything else in the file.
         let older = """
         {"alertThresholdBytes":5000000000,"staleDays":3,"pollIntervalSeconds":90,\
@@ -485,7 +487,7 @@ struct MenuBarGaugeTests {
         "genericCacheLimit":15,"sampleInterval":"6h","scanRoots":["~/projects"]}
         """
         let decoded = try JSONDecoder.settingsDecoding.decode(AppSettings.self, from: Data(older.utf8))
-        #expect(decoded.menuBarStyle == .stack)
+        #expect(decoded.menuBarStyle == .compact)
         #expect(decoded.alertThresholdBytes == 5_000_000_000)
         #expect(decoded.staleDays == 3)
         #expect(decoded.pollIntervalSeconds == 90)
@@ -494,15 +496,15 @@ struct MenuBarGaugeTests {
         // discarding the file.
         let unknown = #"{"menuBarStyle":"dial","alertThresholdBytes":7000000000}"#
         let forward = try JSONDecoder.settingsDecoding.decode(AppSettings.self, from: Data(unknown.utf8))
-        #expect(forward.menuBarStyle == .stack)
+        #expect(forward.menuBarStyle == .compact)
         #expect(forward.alertThresholdBytes == 7_000_000_000)
     }
 
-    @Test("a stored choice beats the stack, whatever the default is")
+    @Test("a stored choice beats the compact default, whatever the default is")
     func storedChoiceWins() throws {
-        // The four styles the app shipped before the stack, read back from a real settings
-        // file: each one keeps its own slot instead of being reset to the new default.
-        for style in [MenuBarStyle.bar, .disk, .text, .percent] {
+        // The five styles the app shipped before the compact line, read back from a real
+        // settings file: each one keeps its own slot instead of being reset to the new default.
+        for style in [MenuBarStyle.stack, .bar, .disk, .text, .percent] {
             let blob = #"{"menuBarStyle":"\#(style.rawValue)","alertThresholdBytes":7000000000}"#
             let decoded = try JSONDecoder.settingsDecoding.decode(AppSettings.self, from: Data(blob.utf8))
             #expect(decoded.menuBarStyle == style)
@@ -510,15 +512,15 @@ struct MenuBarGaugeTests {
         }
         // The default only ever applies where the key is missing entirely.
         let missing = #"{"alertThresholdBytes":7000000000}"#
-        #expect(try JSONDecoder.settingsDecoding.decode(AppSettings.self, from: Data(missing.utf8)).menuBarStyle == .stack)
-        #expect(AppSettings.default.menuBarStyle == .stack)
-        // And the stack round-trips through the encoder as its own short key.
+        #expect(try JSONDecoder.settingsDecoding.decode(AppSettings.self, from: Data(missing.utf8)).menuBarStyle == .compact)
+        #expect(AppSettings.default.menuBarStyle == .compact)
+        // And the compact line round-trips through the encoder as its own short key.
         var settings = AppSettings.default
-        settings.menuBarStyle = .stack
+        settings.menuBarStyle = .compact
         let object = try #require(try JSONSerialization.jsonObject(
             with: JSONEncoder.settingsEncoding.encode(settings)
         ) as? [String: Any])
-        #expect(object["menuBarStyle"] as? String == "stack")
+        #expect(object["menuBarStyle"] as? String == "compact")
     }
     @Test("the name the ring builds wrote still selects the gauge")
     func legacyRingKey() throws {
@@ -2010,17 +2012,440 @@ struct MenuBarGaugeTests {
         }
     }
 
-    @Test("the stack is the default style, and the bar keeps its slot below it")
+    @Test("the compact line is the default style, and every older style keeps its slot")
     @MainActor
-    func stackIsTheDefaultStyle() {
-        // No stored preference lands on the stack; the four styles that shipped stay put.
-        #expect(MenuBarStyle.default == .stack)
-        #expect(AppSettings.default.menuBarStyle == .stack)
-        #expect(MenuBarStyle.ordered.first == .stack)
+    func compactIsTheDefaultStyle() {
+        // No stored preference lands on the compact line; the five styles that shipped stay put.
+        #expect(MenuBarStyle.default == .compact)
+        #expect(AppSettings.default.menuBarStyle == .compact)
+        #expect(MenuBarStyle.ordered.first == .compact)
+        #expect(MenuBarStyle.ordered.contains(.stack))
         #expect(MenuBarStyle.ordered.contains(.bar))
-        #expect(MenuBarStyle.ordered.count == 5)
-        // The stack's own short key, so a stored choice survives the next default moving.
+        #expect(MenuBarStyle.ordered.count == 6)
+        // Each style's own short key, so a stored choice survives the next default moving.
+        #expect(MenuBarStyle.compact.rawValue == "compact")
+        #expect(MenuBarStyle.compact.label == "Compact")
         #expect(MenuBarStyle.stack.rawValue == "stack")
         #expect(MenuBarStyle.stack.label == "Stack")
+    }
+
+    // MARK: - Compact
+    //
+    // The default style is one line of the menu bar's own text, so what has to be checked is
+    // the size of that text, the ink it is allowed to take, and whether it can actually be read
+    // in a real menu bar — which is a question about pixels at 1 px per point, not about a
+    // drawing at 4×.
+
+    /// The free-space figures the compact sheet prints: 0, 5, 41, 128, 512 GB.
+    private static let compactFrees: [Int64] = [0, 5, 41, 128, 512].map { Int64($0) * 1_000_000_000 }
+
+    /// The two states the compact line has: the bar's own ink, and vermilion.
+    private static let compactStates: [(name: String, tier: GaugeTier)] = [
+        ("neutral", .calm),
+        ("vermilion", .alert),
+    ]
+
+    /// Air left around a title inside its strip, in points.
+    private static let compactPad: CGFloat = 6
+
+    @Test("the compact title is the bar's own integer figure, unit attached")
+    func compactFigureReusesTheBarFormatting() {
+        // The feature pass's example, and the same string the `Bar` style prints beside its
+        // glyph: one formatting rule, so the two styles cannot disagree about a disk.
+        #expect(MenuBarGauge.compactFigure(free: 41_500_000_000) == "41 GB")
+        #expect(MenuBarGauge.compactFigure(free: 41_500_000_000) == MenuBarGauge.barFigure(free: 41_500_000_000))
+        #expect(MenuBarGauge.compactFigure(free: 41_500_000_000) == ByteFormat.wholeString(41_500_000_000))
+        // Floored, never rounded up: a meter about free space must not promise room it has not
+        // got.
+        #expect(MenuBarGauge.compactFigure(free: 41_999_999_999) == "41 GB")
+        #expect(MenuBarGauge.compactFigure(free: 42_000_000_000) == "42 GB")
+        // One line, no "free" word (the tooltip and the dropdown carry the direction), no
+        // decimals, no percent.
+        let text = MenuBarGauge.compactFigure(free: 41_500_000_000)
+        #expect(!text.contains("."))
+        #expect(!text.contains("%"))
+        #expect(!text.lowercased().contains("free"))
+        #expect(!text.contains("\n"))
+        // The unit ladder is `ByteFormat`'s own, so the figures the rest of the app prints are
+        // the figures this one prints, minus the decimals.
+        #expect(MenuBarGauge.compactFigure(free: 5 * 1_000_000_000) == "5 GB")
+        #expect(MenuBarGauge.compactFigure(free: 128 * 1_000_000_000) == "128 GB")
+        #expect(MenuBarGauge.compactFigure(free: 512 * 1_000_000_000) == "512 GB")
+        #expect(MenuBarGauge.compactFigure(free: 2_400_000_000_000) == "2 TB")
+        #expect(MenuBarGauge.compactFigure(free: 0) == "0 B")
+        #expect(MenuBarGauge.compactFigure(free: -1) == "0 B")
+    }
+
+    @Test("the compact text stays neutral at ink and amber and turns vermilion only at alert")
+    @MainActor
+    func compactTierInkRule() {
+        // The ink tier and the amber tier get the same answer, and it is the menu bar's own label
+        // colour —
+        // the ink that is guaranteed to read on a light bar, a dark bar and a blue wallpaper.
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            #expect(srgb(MenuBarGauge.compactColor(for: .calm), in: name)
+                == srgb(NSColor.labelColor, in: name))
+            #expect(srgb(MenuBarGauge.compactColor(for: .busy), in: name)
+                == srgb(NSColor.labelColor, in: name))
+            #expect(srgb(MenuBarGauge.compactColor(for: .alert), in: name)
+                == srgb(Ledger.accentNS, in: name))
+            // Amber is not an answer this style can give at all: the middle tier is neutral too.
+            #expect(srgb(MenuBarGauge.compactColor(for: .busy), in: name)
+                != srgb(MenuBarGauge.amberNS, in: name))
+            #expect(srgb(MenuBarGauge.compactColor(for: .busy), in: name)
+                != srgb(GaugeTier.busy.arcColor, in: name))
+        }
+        // The rule is in the function's signature, not in a branch a caller can skip: the
+        // neutral colour is the same token for ink and amber, and only alert differs.
+        #expect(MenuBarGauge.compactColor(for: .calm) == MenuBarGauge.compactColor(for: .busy))
+        #expect(MenuBarGauge.compactColor(for: .busy) != MenuBarGauge.compactColor(for: .alert))
+        // Vermilion is the one hue, and it is the theme's own — the same token the glyphs use at
+        // the alert tier.
+        #expect(MenuBarGauge.compactColor(for: .alert) == GaugeTier.alert.arcColor)
+    }
+
+    @Test("the compact title is one line at the menu bar's own text size")
+    @MainActor
+    func compactTitleIsMenuBarText() throws {
+        let free: Int64 = 41_500_000_000
+        let title = MenuBarGauge.compactTitle(free: free, tier: .calm)
+        #expect(title.string == "41 GB")
+        // The bar's own size, not a size below it: this is the whole legibility argument.
+        let font = try #require(title.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
+        #expect(font.pointSize == NSFont.menuBarFont(ofSize: 0).pointSize)
+        #expect(font == MenuBarGauge.compactFont)
+        #expect(MenuBarGauge.compactFont == MenuBarGauge.menuFont)
+        // Monospaced, so the digits keep their column between polls.
+        #expect(MenuBarGauge.compactFont.fontDescriptor.symbolicTraits.contains(.monoSpace))
+        // The ink is the tier's answer, carried on the string the button draws.
+        #expect(title.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            == MenuBarGauge.compactColor(for: .calm))
+        #expect(MenuBarGauge.compactTitle(free: free, tier: .alert).attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+            == MenuBarGauge.compactColor(for: .alert))
+        // One line, vertically inside the bar the system gives it.
+        #expect(title.size().height < MenuBarGauge.stackBarThickness)
+        // The width the feature pass asked for: ~40–45 pt for the example figure, and the whole
+        // title is that text — there is no glyph beside it to pay for.
+        let width = MenuBarGauge.compactWidth(free: free)
+        #expect(width >= 40)
+        #expect(width <= 45)
+        #expect(width == title.size().width)
+        // Narrower than the bar style it replaces, and within a few points of the stack — the
+        // two text styles cost the same room, and neither of them costs a second line.
+        #expect(width < MenuBarGauge.barTitleWidth(free: free))
+        #expect(width < MenuBarGauge.stackTitleWidth(free: free) + 6)
+        #expect(MenuBarGauge.compactWidth(free: 512 * 1_000_000_000) < MenuBarGauge.stackBarThickness * 3)
+    }
+
+    @Test("the compact redraw gate moves with the figure it prints")
+    func compactSignature() {
+        let base = MenuBarGauge.signature(style: .compact, tier: .calm, percent: 9, freeText: "41 GB")
+        #expect(base == MenuBarGauge.signature(style: .compact, tier: .calm, percent: 9, freeText: "41 GB"))
+        // A gigabyte of drift changes what the title says, so it has to move the item.
+        #expect(base != MenuBarGauge.signature(style: .compact, tier: .calm, percent: 9, freeText: "40 GB"))
+        // The tier is part of the gate whatever the style, because at alert the text itself
+        // changes colour.
+        #expect(base != MenuBarGauge.signature(style: .compact, tier: .busy, percent: 9, freeText: "41 GB"))
+        #expect(base != MenuBarGauge.signature(style: .compact, tier: .alert, percent: 9, freeText: "41 GB"))
+        #expect(base != MenuBarGauge.signature(style: .compact, tier: .calm, percent: 10, freeText: "41 GB"))
+        // Every style that prints a figure prints a different string, so switching style is
+        // always a redraw.
+        for other in [MenuBarStyle.stack, .bar, .disk, .text, .percent] {
+            #expect(base != MenuBarGauge.signature(style: other, tier: .calm, percent: 9, freeText: "41 GB"))
+        }
+        // The gate is fed the figure the title prints, so sub-gigabyte noise stays invisible.
+        let free: Int64 = 41_500_000_000
+        #expect(MenuBarGauge.compactFigure(free: free)
+            == MenuBarGauge.compactFigure(free: free + 400_000_000))
+        #expect(MenuBarGauge.compactFigure(free: free)
+            != MenuBarGauge.compactFigure(free: free + 900_000_000))
+    }
+
+    // MARK: - Compact rendering helpers
+
+    /// Paints the compact title offscreen inside `appearanceName`, over an opaque `background`,
+    /// at `scale` pixels per point, on a plate exactly the menu bar's own thickness tall — so
+    /// what a test measures is what the status item draws, at the size it draws it.
+    @MainActor
+    private func renderCompact(
+        free: Int64,
+        tier: GaugeTier,
+        background: NSColor,
+        in appearanceName: NSAppearance.Name,
+        scale: Int
+    ) throws -> NSBitmapImageRep {
+        let title = MenuBarGauge.compactTitle(free: free, tier: tier)
+        let textSize = title.size()
+        let wide = ceil(textSize.width) + Self.compactPad * 2
+        let high = MenuBarGauge.stackBarThickness
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(wide) * scale, pixelsHigh: Int(high) * scale,
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        // One pixel per point: the sheet is the menu bar, not a poster of it.
+        rep.size = NSSize(width: wide, height: high)
+        let appearance = try #require(NSAppearance(named: appearanceName))
+        appearance.performAsCurrentDrawingAppearance {
+            guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            background.setFill()
+            NSBezierPath(rect: NSRect(x: 0, y: 0, width: wide, height: high)).fill()
+            // The status item centres its title in the bar's thickness, so the plate does too.
+            title.draw(at: NSPoint(x: Self.compactPad, y: (high - textSize.height) / 2))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return rep
+    }
+
+    /// Pixels of a rendered plate that are `ink` laid over `back`: a pixel counts when its
+    /// deviation from the background runs along the ink's own direction — so an antialiased edge
+    /// still belongs to that ink — and carries at least `minAlpha` of it. The test is on
+    /// directions, not on colour counts, so it works at the menu bar's real 1 px per point, where
+    /// a glyph stroke is a pixel wide and hardly any pixel is pure.
+    private func compactInk(
+        _ rep: NSBitmapImageRep,
+        ink: NSColor,
+        over back: NSColor,
+        minAlpha: CGFloat = 0.85
+    ) -> Int {
+        guard let want = blended(ink, over: back),
+              let w = want.usingColorSpace(.sRGB), let b = back.usingColorSpace(.sRGB) else { return 0 }
+        let vr = w.redComponent - b.redComponent
+        let vg = w.greenComponent - b.greenComponent
+        let vb = w.blueComponent - b.blueComponent
+        let vv = vr * vr + vg * vg + vb * vb
+        guard vv > 0 else { return 0 }
+        var count = 0
+        for row in 0..<rep.pixelsHigh {
+            for col in 0..<rep.pixelsWide {
+                guard let pixel = rep.colorAt(x: col, y: row)?.usingColorSpace(.sRGB) else { continue }
+                let dr = pixel.redComponent - b.redComponent
+                let dg = pixel.greenComponent - b.greenComponent
+                let db = pixel.blueComponent - b.blueComponent
+                let dv = dr * vr + dg * vg + db * vb
+                let dd = (dr * dr + dg * dg + db * db).squareRoot()
+                guard dd > 3.0 / 255 else { continue }
+                // Parallel to the ink's own direction, and at least `minAlpha` of the way along it.
+                if dv / vv >= minAlpha, dv / (dd * vv.squareRoot()) >= 0.98 { count += 1 }
+            }
+        }
+        return count
+    }
+
+    /// Pixels on one row of a plate that are not the plate's own background — the row along the
+    /// top and the bottom of the bar is how "the title is clipped by the bar" is measured.
+    private func compactRowDeviates(_ rep: NSBitmapImageRep, _ back: NSColor, row: Int) -> Int {
+        guard row >= 0, row < rep.pixelsHigh, let b = back.usingColorSpace(.sRGB) else { return 0 }
+        var count = 0
+        for col in 0..<rep.pixelsWide {
+            guard let pixel = rep.colorAt(x: col, y: row)?.usingColorSpace(.sRGB) else { continue }
+            if abs(pixel.redComponent - b.redComponent) > 3.0 / 255
+                || abs(pixel.greenComponent - b.greenComponent) > 3.0 / 255
+                || abs(pixel.blueComponent - b.blueComponent) > 3.0 / 255 { count += 1 }
+        }
+        return count
+    }
+
+    /// True when two plates are the same picture, channel by channel, within one unit of 8-bit
+    /// rounding. This is how "amber does not tint the text" is proven: the ink tier and the amber
+    /// tier have to render the same pixels, because the style has no amber at all.
+    private func compactRepsEqual(_ lhs: NSBitmapImageRep, _ rhs: NSBitmapImageRep) -> Bool {
+        guard lhs.pixelsWide == rhs.pixelsWide, lhs.pixelsHigh == rhs.pixelsHigh else { return false }
+        for row in 0..<lhs.pixelsHigh {
+            for col in 0..<lhs.pixelsWide {
+                guard let a = lhs.colorAt(x: col, y: row)?.usingColorSpace(.sRGB),
+                      let b = rhs.colorAt(x: col, y: row)?.usingColorSpace(.sRGB) else { return false }
+                if abs(a.redComponent - b.redComponent) > 1.0 / 255
+                    || abs(a.greenComponent - b.greenComponent) > 1.0 / 255
+                    || abs(a.blueComponent - b.blueComponent) > 1.0 / 255 { return false }
+            }
+        }
+        return true
+    }
+
+    /// The compact sheet: the two states across the five figures, once on the menu bar's own
+    /// strip and once on a mid-blue one, every title drawn at the size the status item draws it
+    /// — one pixel per point, no upscaling, because "can it be read in a real menu bar" is only
+    /// answered at that size.
+    @MainActor
+    private func compactGrid(variant: SheetVariant) throws -> NSBitmapImageRep {
+        let bar = MenuBarGauge.stackBarThickness          // 22 pt — the real menu bar
+        let gap: CGFloat = 14
+        let rowGap: CGFloat = 4
+        let rowLabel: CGFloat = 92
+        let heading: CGFloat = 20
+        let pad: CGFloat = 16
+        let stripPad: CGFloat = 8
+        let cells = Self.compactFrees.map { ceil(MenuBarGauge.compactWidth(free: $0)) + Self.compactPad * 2 }
+        let gridWidth = cells.reduce(0, +) + gap * CGFloat(cells.count - 1)
+        let blockHeight = CGFloat(Self.compactStates.count) * bar
+            + (CGFloat(Self.compactStates.count) - 1) * rowGap
+        let width = pad + rowLabel + gridWidth + 2 * stripPad + pad
+        // Two blocks: the bar's own, then the blue strip's, each under a heading.
+        let height = pad + heading + blockHeight + rowGap + heading + 2 * stripPad + blockHeight + pad
+        let rep = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(width), pixelsHigh: Int(height),
+            bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ))
+        rep.size = NSSize(width: width, height: height)
+        let appearance = try #require(NSAppearance(named: variant.appearance))
+        let ink = srgb(Ledger.inkNS, in: variant.appearance) ?? .labelColor
+        appearance.performAsCurrentDrawingAppearance {
+            guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = ctx
+            variant.bar.setFill()
+            NSBezierPath(rect: NSRect(x: 0, y: 0, width: width, height: height)).fill()
+
+            /// Draws one heading plus its two state rows, from `top` downwards, and hands back
+            /// the ceiling of whatever is left. The context is not flipped, so every position is
+            /// counted from the floor of the sheet.
+            @MainActor func block(_ title: String, surface: NSColor, inset: CGFloat, top: CGFloat) -> CGFloat {
+                drawLabel(title, at: NSPoint(x: pad, y: top - heading + 5), color: ink)
+                var y = top - heading
+                if inset > 0 {
+                    surface.setFill()
+                    NSBezierPath(roundedRect: NSRect(
+                        x: pad + rowLabel - inset,
+                        y: y - blockHeight - inset,
+                        width: gridWidth + 2 * inset,
+                        height: blockHeight + 2 * inset
+                    ), xRadius: 4, yRadius: 4).fill()
+                }
+                for (row, state) in Self.compactStates.enumerated() {
+                    let floor = y - CGFloat(row) * (bar + rowGap) - bar
+                    drawLabel(state.name, at: NSPoint(x: pad + 4, y: floor + bar / 2 - 7), color: ink)
+                    var x = pad + rowLabel + inset
+                    for (col, free) in Self.compactFrees.enumerated() {
+                        let string = MenuBarGauge.compactTitle(free: free, tier: state.tier)
+                        string.draw(at: NSPoint(
+                            x: x + Self.compactPad,
+                            y: floor + (bar - string.size().height) / 2
+                        ))
+                        x += cells[col] + gap
+                    }
+                }
+                return y - blockHeight - 2 * inset
+            }
+
+            // The menu bar's own strip is the page: the same ink the status item would give the
+            // title, at the same size, with nothing between the two.
+            let rest = block("on the menu bar (real size: 1 px per pt)", surface: variant.bar, inset: 0, top: height - pad)
+            _ = block("on mid-blue (real size: 1 px per pt)", surface: Self.wallpaperBlue, inset: stripPad, top: rest - rowGap)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        return rep
+    }
+
+    /// The visual check the feature pass asked for: the figures 0, 5, 41, 128 and 512 GB in the
+    /// two states the style has — neutral ink and vermilion — composited on light, dark and
+    /// mid-blue strips at the menu bar's real scale, written to `.build/compact-check/` as one
+    /// PNG per cell per surface plus a sheet per appearance, and asserted pixel by pixel so
+    /// "it reads at 1 px per point, the text is neutral until the alert tier, and amber never
+    /// touches it" is a fact rather than an impression.
+    @Test("the compact contact sheet: real menu-bar scale, neutral until alert, amber never")
+    @MainActor
+    func compactContactSheet() throws {
+        // The menu bar's own scale. Every other sheet in this file is drawn at 4× to be
+        // inspected; this one is not, because the thing being inspected is legibility at the
+        // size the bar actually gives a title.
+        let scale = 1
+        let out = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()   // Tests/StorageWatchTests
+            .deletingLastPathComponent()   // Tests
+            .deletingLastPathComponent()   // repo root
+            .appendingPathComponent(".build/compact-check", isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        var written: [URL] = []
+        for variant in Self.sheetVariants {
+            let amber = try #require(srgb(MenuBarGauge.amberNS, in: variant.appearance))
+            let vermilion = try #require(srgb(Ledger.accentNS, in: variant.appearance))
+            let label = try #require(srgb(NSColor.labelColor, in: variant.appearance))
+
+            for free in Self.compactFrees {
+                // The amber rule, on the pixels: the middle tier draws exactly the picture the
+                // ink tier draws, on the bar and on a blue wallpaper alike. There is no branch in
+                // the style that could tint it, and this is the proof.
+                let calmPlate = try renderCompact(
+                    free: free, tier: .calm, background: variant.bar,
+                    in: variant.appearance, scale: scale
+                )
+                let busyPlate = try renderCompact(
+                    free: free, tier: .busy, background: variant.bar,
+                    in: variant.appearance, scale: scale
+                )
+                #expect(compactRepsEqual(calmPlate, busyPlate),
+                    "\(free) GB: the amber tier tints the compact text in \(variant.name)")
+
+                for tier in Self.sheetTiers {
+                    for surface in [(key: "bar", value: variant.bar), (key: "blue", value: Self.wallpaperBlue)] {
+                        let rep = try renderCompact(
+                            free: free, tier: tier, background: surface.value,
+                            in: variant.appearance, scale: scale
+                        )
+                        let figure = MenuBarGauge.compactFigure(free: free)
+                            .replacingOccurrences(of: " ", with: "")
+                        // Named for the two states the style has, which is how the sheet labels
+                        // them: the amber tier draws the neutral picture, so it gets no cell of
+                        // its own — it is checked against the ink tier instead.
+                        let state = tier == .alert ? "vermilion" : "neutral"
+                        let stem = "\(variant.name)-\(surface.key)-\(state)-\(figure)"
+
+                        // The whole title fits the bar's thickness: the rows along its ceiling and
+                        // its floor are still the plate's own colour, so nothing is clipped.
+                        #expect(compactRowDeviates(rep, surface.value, row: 0) == 0,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name) is clipped at the top")
+                        #expect(compactRowDeviates(rep, surface.value, row: rep.pixelsHigh - 1) == 0,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name) is clipped at the bottom")
+
+                        // Real ink landed, and it is the ink the rule promises: the menu bar's own
+                        // label colour at the two neutral tiers, vermilion at the alert one — on
+                        // the bar and composited on blue alike.
+                        let want = try #require(srgb(MenuBarGauge.compactColor(for: tier), in: variant.appearance))
+                        #expect(compactInk(rep, ink: want, over: surface.value) > 30,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name) did not draw \(figure)")
+                        // Not one pixel of amber, at any tier: the middle tier is a warning about
+                        // the disk, not a colour on the text.
+                        #expect(compactInk(rep, ink: amber, over: surface.value, minAlpha: 0.5) == 0,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name) carries amber")
+                        // The two hues are mutually exclusive, so the neutral tiers are not
+                        // secretly vermilion and the alert tier is not secretly the label ink.
+                        let other = tier == .alert ? label : vermilion
+                        #expect(compactInk(rep, ink: other, over: surface.value, minAlpha: 0.5) == 0,
+                            "\(tier) at \(figure) on \(surface.key) in \(variant.name) carries the wrong hue")
+
+                        // The sheet's own cells: only the two states the style can show.
+                        if tier != .busy {
+                            let url = out.appendingPathComponent("\(stem).png")
+                            try write(rep, to: url)
+                            written.append(url)
+                        }
+                    }
+                }
+            }
+
+            let sheet = try compactGrid(variant: variant)
+            let url = out.appendingPathComponent("contact-\(variant.name).png")
+            try write(sheet, to: url)
+            written.append(url)
+        }
+
+        #expect(written.count == Self.sheetVariants.count
+            * (Self.compactStates.count * Self.compactFrees.count * 2 + 1))
+        for url in written {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let size = try #require(attributes[.size] as? Int)
+            #expect(size > 0, "\(url.lastPathComponent) is empty")
+        }
     }
 }
